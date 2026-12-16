@@ -154,11 +154,11 @@ test("saúde e preços exigem somente as chaves estáveis observadas", () => {
   const obrigatorias = [
     [schemas.Saude, ["versao", "estado", "versao_snapshot", "contagens", "cargas", "execucoes"]],
     [schemas.Saude.properties.contagens, ["cadastro", "pmqc", "preco", "atendimento"]],
-    [schemas.Saude.properties.cargas.items, ["fonte", "carga_id", "coletado_em", "cargas", "linhas_carregadas"]],
-    [schemas.Saude.properties.execucoes.items, ["fonte", "ultima_execucao", "acao"]],
+    [schemas.Saude.properties.cargas.items, ["fonte", "fonte_rotulo", "carga_id", "coletado_em", "referencia_inicio", "referencia_fim", "publicado_em", "cargas", "linhas_carregadas"]],
+    [schemas.Saude.properties.execucoes.items, ["fonte", "fonte_rotulo", "ultima_execucao", "acao"]],
     [schemas.PaginaPrecos, ["itens", "proximo_cursor", "as_of", "versao_snapshot", "limite", "filtros"]],
-    [schemas.PrecoSemanal, ["posto_id", "produto", "valor_venda", "unidade", "bandeira", "municipio", "uf", "regiao", "semana_inicio", "semana_fim", "fonte", "localizador"]],
-    [schemas.FiltrosPrecos, ["produto", "uf", "municipio", "semana", "semana_de", "semana_ate"]],
+    [schemas.PrecoSemanal, ["posto_id", "produto", "produto_rotulo", "valor_venda", "unidade", "bandeira", "municipio", "uf", "regiao", "semana_inicio", "semana_fim", "fonte", "fonte_rotulo", "localizador"]],
+    [schemas.FiltrosPrecos, ["posto_id", "produto", "uf", "municipio", "semana", "semana_de", "semana_ate"]],
   ];
 
   for (const [schema, esperado] of obrigatorias) {
