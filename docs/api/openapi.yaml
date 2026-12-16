@@ -48,6 +48,18 @@ info:
     declaram `security: []` e não pedem credencial nenhuma. Os esquemas `oidc`
     e `apiKey` continuam declarados porque são o desenho das operações
     `restricted` e `planned` — não existem em produção ainda.
+
+    ## Rótulos de apresentação (APP-06)
+
+    Todo objeto público que traz `produto` traz também `produto_rotulo`, e todo
+    objeto que traz o código `fonte` traz também `fonte_rotulo`. O rótulo
+    viaja AO LADO do valor original, que continua sendo o texto da fonte (é ele
+    que filtros, cursores e auditoria usam). A tabela de equivalências é única,
+    versionada no backend (`pic.api.apresentacao`, versão `2026-12-16`) e
+    substitui as tabelas que portal e aplicativo mantinham por conta própria.
+    **Sem equivalência conhecida, o rótulo é o próprio texto da fonte**, sem
+    alteração — nunca um rótulo inventado. Rótulo nomeia produto e fonte; não
+    qualifica posto.
   contact:
     name: Documentação
     url: https://github.com/joaopaulomirandamatias/plataforma-inteligencia-combustiveis-docs
@@ -327,6 +339,13 @@ paths:
       x-schema-promocao:
         qualidade_combustivel: production
       security: []
+      description: >
+        Ficha as-of do posto. Além do cadastro e dos fatos recentes, traz
+        `situacao_cadastral` (como a F01 permite afirmar), `localizacao` (a
+        mesma evidência que `listarPostosMapa` escolheria para o posto e o
+        `as_of`, ou `null`) e, em `cargas[]`, as duas datas de cada fonte
+        rotuladas separadamente: quando a plataforma leu (`coletado_em`) e a
+        que período o dado se refere (`referencia_inicio`/`referencia_fim`).
       parameters:
         - $ref: "#/components/parameters/PostoId"
         - $ref: "#/components/parameters/AsOf"
@@ -385,23 +404,27 @@ paths:
                 as_of: "2026-08-02T00:00:00Z"
                 itens:
                   - produto: "GASOLINA COMUM"
+                    produto_rotulo: "Gasolina comum"
                     preco_posto: 6.199
                     unidade: "R$ / litro"
                     semana_inicio: "2026-07-26"
                     semana_fim: "2026-08-02"
                     fonte: "F03"
+                    fonte_rotulo: "ANP · SLP (preços)"
                     localizador: "precos.csv@sha256:abcd…:42"
                     medias:
                       - escopo: "municipio"
                         nome: "MACAPA"
                         uf: "AP"
                         media: 6.2733
-                        amostras: 12
+                        amostras: 3
+                        cobertura_suficiente: false
                       - escopo: "uf"
                         nome: "AP"
                         uf: "AP"
                         media: 6.4015
                         amostras: 57
+                        cobertura_suficiente: true
         "404": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/historico:
@@ -537,7 +560,24 @@ paths:
         (semana, posto, produto), com ordenação total e `COLLATE "C"` —
         independente da collation do ambiente (armadilha 8). O `limit` tem
         limite DURO: pedir acima do teto é 422, nunca um corte silencioso.
+
+
+        **Série de um posto.** `posto_id` recorta as observações de UM posto
+        (chave canônica, ADR-003) e combina com `produto`, `semana_de` e
+        `semana_ate` — é o insumo do gráfico de semanas da ficha. Continua uma
+        linha por posto × produto × semana pesquisada: semana sem pesquisa NÃO
+        tem linha, e a lacuna é do cliente desenhar, nunca interpolar.
+        `posto_id` é filtro de coleção, não recurso: posto sem observação no
+        recorte — inclusive posto que não existe no `as_of` — devolve `200`
+        com `itens: []` e o filtro ecoado em `filtros.posto_id`. Para saber se
+        o posto existe no instante, pergunte a `getPosto`.
       parameters:
+        - name: posto_id
+          in: query
+          description: >
+            Identificador canônico do posto (ADR-003), comparado exatamente
+            como enviado — não passa pela normalização de grafia da ANP.
+          schema: { type: string, minLength: 1 }
         - name: produto
           in: query
           description: >
@@ -580,6 +620,7 @@ paths:
                 itens:
                   - posto_id: "posto-abc123"
                     produto: "GASOLINA COMUM"
+                    produto_rotulo: "Gasolina comum"
                     valor_venda: 6.199
                     unidade: "R$ / litro"
                     bandeira: "VIBRA"
@@ -589,9 +630,11 @@ paths:
                     semana_inicio: "2026-07-26"
                     semana_fim: "2026-08-02"
                     fonte: "F03"
+                    fonte_rotulo: "ANP · SLP (preços)"
                     localizador: "precos.csv@sha256:abcd…:42"
                   - posto_id: "posto-abc123"
                     produto: "ETANOL"
+                    produto_rotulo: "Etanol"
                     valor_venda: null
                     unidade: "R$ / litro"
                     bandeira: "VIBRA"
@@ -601,12 +644,14 @@ paths:
                     semana_inicio: "2026-07-26"
                     semana_fim: "2026-08-02"
                     fonte: "F03"
+                    fonte_rotulo: "ANP · SLP (preços)"
                     localizador: "precos.csv@sha256:abcd…:43"
                 proximo_cursor: "MjAyNi0wNy0yNh9wb3N0by1hYmMxMjMfRVRBTk9M"
                 as_of: "2026-08-02T00:00:00Z"
                 versao_snapshot: "cargas/F01:9,F02:2,F03:3"
                 limite: 50
                 filtros:
+                  posto_id: null
                   produto: null
                   uf: "AP"
                   municipio: "MACAPA"
@@ -771,7 +816,7 @@ components:
     Posto:
       type: object
       additionalProperties: false
-      required: [posto_id, versao_snapshot, as_of, qualidade_combustivel]
+      required: [posto_id, versao_snapshot, as_of, qualidade_combustivel, situacao_cadastral, localizacao]
       properties:
         posto_id: { type: string }
         versao_snapshot: { type: string, description: 'versão as-of exibida — todo número é reproduzível. Até existir snapshot materializado, formato provisório `cargas/F01:n,F02:n,F03:n`, resolvível contra ingestao.carga' }
@@ -785,15 +830,18 @@ components:
         cadastro_desde: { type: string, format: date-time, description: início da validade do cadastro vigente (armadilha 7 — data da coleta) }
         cargas:
           type: array
-          description: frescor por fonte no momento da resposta
-          items:
-            type: object
-            additionalProperties: false
-            properties:
-              fonte: { type: string }
-              carga_id: { type: integer }
-              coletado_em: { type: string, format: date-time }
-        situacao_cadastral: { type: string, description: fase Entrega — ausente na API mínima }
+          description: >
+            Frescor por fonte no momento da resposta. Cada item separa DUAS
+            perguntas: `coletado_em` é quando a PLATAFORMA leu a fonte;
+            `referencia_inicio`/`referencia_fim` dizem a que período o DADO se
+            refere, e `publicado_em` é a data que a própria fonte declara. Não
+            leia uma pela outra: uma fonte lida ontem pode trazer dado de dois
+            meses atrás.
+          items: { $ref: "#/components/schemas/FrescorFonte" }
+        situacao_cadastral:
+          $ref: "#/components/schemas/SituacaoCadastral"
+        localizacao:
+          $ref: "#/components/schemas/LocalizacaoPosto"
         selo_transparencia: { type: boolean, description: fase Entrega — ausente na API mínima }
         fatos_recentes:
           type: array
@@ -810,6 +858,140 @@ components:
               fato_ref: { type: string }
               manifestacao: { type: string }
               data: { type: string, format: date }
+
+    ProdutoRotulo:
+      type: string
+      description: >
+        Rótulo canônico do produto para leitura (ex.: `GASOLINA C COMUM` →
+        `Gasolina comum`), da tabela única versionada no backend. Sem
+        equivalência conhecida, é o texto da fonte SEM alteração. O campo
+        `produto` ao lado continua com o texto original.
+
+    FonteRotulo:
+      type: string
+      description: >
+        Nome legível da fonte (ex.: `F02` → `ANP · PMQC`, `GEO-01` →
+        `Estimada pelo endereço`), da tabela única versionada no backend.
+        Código sem equivalência volta como veio. O campo `fonte` ao lado
+        continua com o código.
+
+    FrescorFonte:
+      type: object
+      additionalProperties: false
+      required:
+        - fonte
+        - fonte_rotulo
+        - carga_id
+        - coletado_em
+        - referencia_inicio
+        - referencia_fim
+        - publicado_em
+      properties:
+        fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        carga_id: { type: integer, description: última carga registrada da fonte }
+        coletado_em:
+          type: string
+          format: date-time
+          description: >
+            Quando a PLATAFORMA leu a fonte pela última vez com dado novo
+            ("lido pela plataforma"). NÃO é a data do dado.
+        referencia_inicio:
+          type: [string, "null"]
+          format: date
+          description: >
+            Início (inclusive) do período a que o DADO se refere ("data do
+            dado"), declarado pelas próprias linhas: F02 — menor data de coleta
+            das amostras do arquivo; F03 — primeira semana ANP do arquivo;
+            GEO-ANP — menor data de obtenção das posições do snapshot. É o
+            período MAIS RECENTE entre as cargas da fonte, não necessariamente
+            o da carga `carga_id` (reprocessar competência antiga não faz a
+            fonte parecer atrasada). `null` quando a fonte não declara período
+            (F01 é retrato do presente; F06) ou para cargas anteriores ao
+            registro do período — o cliente mostra "não informada".
+        referencia_fim:
+          type: [string, "null"]
+          format: date
+          description: >
+            Fim EXCLUSIVO do mesmo período (`[referencia_inicio,
+            referencia_fim)`, como `semana_fim`): para mostrar o último dia
+            coberto, subtraia um dia. `null` junto com `referencia_inicio`.
+        publicado_em:
+          type: [string, "null"]
+          format: date-time
+          description: >
+            Data de publicação que a PRÓPRIA FONTE declara para o arquivo —
+            hoje só a F01 (cabeçalho Last-Modified do arquivo da ANP). `null`
+            quando a fonte não informa; nunca é preenchido com `coletado_em`.
+
+    SituacaoCadastral:
+      type: object
+      additionalProperties: false
+      required:
+        - codigo
+        - descricao
+        - autorizacao
+        - data_publicacao_autorizacao
+        - vigente_desde
+        - fonte
+        - fonte_rotulo
+        - localizador
+      description: >
+        Situação do posto COMO A FONTE PERMITE AFIRMAR. A F01 (relação de
+        revendedores varejistas da ANP) não publica coluna de situação: a única
+        afirmação que o dado sustenta é que o posto consta na relação. Como a
+        ficha só existe com cadastro F01 vigente no `as_of` (sem ele, 404), o
+        domínio de `codigo` tem hoje um valor só. Não é atestado de operação
+        nem de conformidade.
+      properties:
+        codigo:
+          type: string
+          enum: [consta_na_relacao_anp]
+          description: >
+            `consta_na_relacao_anp` — o posto consta na relação F01 vigente no
+            `as_of`. Valores novos só entram quando alguma fonte publicar
+            situação própria.
+        descricao:
+          type: string
+          description: frase pronta para exibição, factual, revisada contra o léxico bloqueado
+        autorizacao:
+          type: [string, "null"]
+          description: número da autorização como publicado na F01 (coluna `AUTORIZACAO`); `null` quando a fonte não informa
+        data_publicacao_autorizacao:
+          type: [string, "null"]
+          format: date
+          description: data de publicação da autorização como a F01 informa (coluna `DATAPUBLICACAO`); `null` quando a fonte não informa
+        vigente_desde:
+          type: string
+          format: date-time
+          description: início da validade do registro F01 vigente (mesmo valor de `cadastro_desde`)
+        fonte: { type: string, description: "sempre `F01`" }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        localizador: { type: string, description: linhagem do registro F01 }
+
+    LocalizacaoPosto:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [latitude, longitude, fonte, fonte_rotulo, coletado_em]
+      description: >
+        Posição escolhida para o posto no `as_of`, pela MESMA regra
+        determinística de `listarPostosMapa` (GEO-ANP vence GEO-01; depois
+        `coletado_em` mais recente; depois desempate por conteúdo) — para o
+        mesmo posto e `as_of`, ficha e mapa devolvem a mesma evidência. É uma
+        evidência, não coordenada oficial. `null` quando não há posição viva
+        no `as_of` — nunca `0,0` nem coordenada do município.
+      properties:
+        latitude: { type: number, minimum: -90, maximum: 90 }
+        longitude: { type: number, minimum: -180, maximum: 180 }
+        fonte:
+          type: string
+          enum: [GEO-ANP, GEO-01]
+          description: "`GEO-ANP` — posição publicada pela ANP; `GEO-01` — estimada pelo endereço (geocodificação)"
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        coletado_em:
+          type: string
+          format: date-time
+          description: quando a plataforma coletou a evidência (mesmo campo de `PontoMapa.coletado_em`)
 
     QualidadeCombustivel:
       type: object
@@ -852,17 +1034,21 @@ components:
       required:
         - data_coleta
         - produto
+        - produto_rotulo
         - grupo_produto
         - fonte
+        - fonte_rotulo
         - contagens
         - ensaios
       properties:
         data_coleta: { type: string, format: date }
         produto: { type: string, description: produto como publicado pela fonte }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
         grupo_produto:
           type: [string, "null"]
           description: grupo normalizado do produto quando a fonte o permite
         fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         contagens: { $ref: "#/components/schemas/ContagensPMQC" }
         ensaios:
           type: array
@@ -887,6 +1073,7 @@ components:
         - conforme
         - classificacao
         - fonte
+        - fonte_rotulo
         - data_coleta
       properties:
         ensaio: { type: string }
@@ -901,6 +1088,7 @@ components:
           type: string
           enum: [conforme, não conforme, não classificado]
         fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         data_coleta: { type: string, format: date }
 
     Fato:
@@ -912,11 +1100,12 @@ components:
         data_validade: { type: string, format: date }
         descricao: { type: string, description: "factual, datada — política de linguagem aplicada na origem" }
         fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem até a origem }
 
     MediaRegional:
       type: object
-      required: [escopo, nome, uf, media, amostras]
+      required: [escopo, nome, uf, media, amostras, cobertura_suficiente]
       description: >
         Média de `valor_venda` do produto na semana, restrita a um escopo
         geográfico. Sem `localizador`: é agregado de muitos fatos, não há origem
@@ -927,17 +1116,27 @@ components:
         uf: { type: string, description: "UF do escopo — sempre presente, inclusive no escopo municipio" }
         media: { type: number, description: média aritmética simples de valor_venda no produto+semana+escopo }
         amostras: { type: integer, minimum: 1, description: "postos DISTINTOS que sustentam a média (cobertura), nunca contagem de linhas" }
+        cobertura_suficiente:
+          type: boolean
+          description: >
+            `true` quando `amostras` ≥ 5 — piso único de cobertura, versionado
+            no backend junto dos rótulos (`pic.api.apresentacao`). Abaixo dele a
+            média se apoia em poucos postos e a comparação com o preço do posto
+            deve ser apresentada como apenas indicativa. É juízo sobre a MÉDIA,
+            nunca sobre o posto, e não ordena postos.
 
     ItemContextoRegional:
       type: object
-      required: [produto, preco_posto, semana_inicio, semana_fim, fonte, medias]
+      required: [produto, produto_rotulo, preco_posto, semana_inicio, semana_fim, fonte, fonte_rotulo, medias]
       properties:
         produto: { type: string }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
         preco_posto: { type: number, description: valor_venda estruturado do posto (não é parse de texto) }
         unidade: { type: [string, "null"], description: "unidade da fonte, ex.: R$ / litro" }
         semana_inicio: { type: string, format: date, description: "início da semana ANP [domingo, domingo+7)" }
         semana_fim: { type: string, format: date, description: "fim exclusivo da semana ANP (domingo+7)" }
         fonte: { type: string, description: fonte do preço (F03/SLP) }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem do fato de preço do próprio posto — dado de auditoria }
         medias:
           type: array
@@ -998,6 +1197,7 @@ components:
       required:
         - posto_id
         - produto
+        - produto_rotulo
         - valor_venda
         - unidade
         - bandeira
@@ -1007,6 +1207,7 @@ components:
         - semana_inicio
         - semana_fim
         - fonte
+        - fonte_rotulo
         - localizador
       description: >
         Uma OBSERVAÇÃO de preço: posto × produto × semana ANP. Não é agregado —
@@ -1014,6 +1215,7 @@ components:
       properties:
         posto_id: { type: string, description: "identificador canônico (ADR-003)" }
         produto: { type: string, description: "texto do produto como a ANP publica" }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
         valor_venda:
           type: [number, "null"]
           description: >
@@ -1029,17 +1231,19 @@ components:
         semana_inicio: { type: string, format: date, description: "início da semana ANP [domingo, domingo+7)" }
         semana_fim: { type: string, format: date, description: "fim exclusivo da semana ANP (domingo+7)" }
         fonte: { type: string, description: "fonte do preço (F03/SLP)" }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem até a origem }
 
     FiltrosPrecos:
       type: object
       additionalProperties: false
-      required: [produto, uf, municipio, semana, semana_de, semana_ate]
+      required: [posto_id, produto, uf, municipio, semana, semana_de, semana_ate]
       description: >
         Recorte EFETIVAMENTE aplicado, já normalizado para a grafia da fonte.
         Contrato antifalha-silenciosa: quem recebe lista vazia lê aqui qual
         filtro produziu o vazio, em vez de supor que o filtro não pegou.
       properties:
+        posto_id: { type: [string, "null"], description: "posto pedido, como enviado" }
         produto: { type: [string, "null"] }
         uf: { type: [string, "null"] }
         municipio: { type: [string, "null"] }
@@ -1104,14 +1308,30 @@ components:
           description: fatos por conjunto (F01/F02/F03/F06)
         cargas:
           type: array
+          description: >
+            Mesmos campos de `Posto.cargas[]` (ver `FrescorFonte`), mais os
+            totais da fonte.
           items:
             type: object
             additionalProperties: false
-            required: [fonte, carga_id, coletado_em, cargas, linhas_carregadas]
+            required:
+              - fonte
+              - fonte_rotulo
+              - carga_id
+              - coletado_em
+              - referencia_inicio
+              - referencia_fim
+              - publicado_em
+              - cargas
+              - linhas_carregadas
             properties:
               fonte: { type: string }
+              fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
               carga_id: { type: integer }
-              coletado_em: { type: string, format: date-time }
+              coletado_em: { $ref: "#/components/schemas/FrescorFonte/properties/coletado_em" }
+              referencia_inicio: { $ref: "#/components/schemas/FrescorFonte/properties/referencia_inicio" }
+              referencia_fim: { $ref: "#/components/schemas/FrescorFonte/properties/referencia_fim" }
+              publicado_em: { $ref: "#/components/schemas/FrescorFonte/properties/publicado_em" }
               cargas: { type: integer, description: total de cargas da fonte }
               linhas_carregadas: { type: integer }
         execucoes:
@@ -1129,9 +1349,10 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [fonte, ultima_execucao, acao]
+            required: [fonte, fonte_rotulo, ultima_execucao, acao]
             properties:
               fonte: { type: string }
+              fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
               ultima_execucao: { type: string, format: date-time }
               acao:
                 type: string
@@ -1234,6 +1455,7 @@ components:
         - resultado_sha256
         - coletado_em
         - fonte
+        - fonte_rotulo
         - localizador
         - endereco
         - ultima_coleta_pmqc
@@ -1262,6 +1484,7 @@ components:
             Não confundir com `resultado_chave`, que é opcional.
         coletado_em: { type: string, format: date-time }
         fonte: { type: string, enum: [GEO-01, GEO-ANP] }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem interna da evidência geográfica }
         endereco: { type: [string, "null"], description: "mesma semântica de `PostoResumo.endereco`, do cadastro F01 vigente que originou o ponto" }
         ultima_coleta_pmqc: { type: [string, "null"], format: date, description: "mesma semântica de `PostoResumo.ultima_coleta_pmqc`; null = sem amostra PMQC vinculada" }
