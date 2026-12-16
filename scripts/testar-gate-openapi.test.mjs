@@ -141,9 +141,9 @@ test("contrato canônico passa preflight e lint com refs resolvidas", () => {
   });
 });
 
-test("objetos públicos de saúde e preços recusam propriedades desconhecidas", () => {
+test("objetos públicos de saúde, preços, histórico e municípios recusam propriedades desconhecidas", () => {
   const documento = parse(readFileSync(CONTRATO, "utf8"));
-  for (const caminho of ["/saude", "/v1/precos"]) {
+  for (const caminho of ["/saude", "/v1/precos", "/v1/postos/{posto_id}/historico", "/v1/municipios"]) {
     const schema = documento.paths[caminho].get.responses["200"].content["application/json"].schema;
     exigirObjetosFechados(documento, schema, `GET ${caminho} 200`);
   }
@@ -159,6 +159,12 @@ test("saúde e preços exigem somente as chaves estáveis observadas", () => {
     [schemas.PaginaPrecos, ["itens", "proximo_cursor", "as_of", "versao_snapshot", "limite", "filtros"]],
     [schemas.PrecoSemanal, ["posto_id", "produto", "valor_venda", "unidade", "bandeira", "municipio", "uf", "regiao", "semana_inicio", "semana_fim", "fonte", "localizador"]],
     [schemas.FiltrosPrecos, ["produto", "uf", "municipio", "semana", "semana_de", "semana_ate"]],
+    [schemas.PaginaHistorico, ["posto_id", "as_of", "versao_snapshot", "limite", "itens", "proximo_cursor"]],
+    [schemas.FatoHistoricoCadastro, ["tipo", "data_validade", "fonte", "localizador", "razao_social", "cnpj", "bandeira", "endereco", "municipio", "uf"]],
+    [schemas.FatoHistoricoPMQC, ["tipo", "data_validade", "fonte", "localizador", "data_coleta", "produto", "grupo_produto", "ensaio", "resultado", "unidade", "conforme", "classificacao"]],
+    [schemas.FatoHistoricoPreco, ["tipo", "data_validade", "fonte", "localizador", "produto", "valor_venda", "unidade", "semana_inicio", "semana_fim"]],
+    [schemas.ListaMunicipios, ["uf", "as_of", "itens"]],
+    [schemas.Municipio, ["nome", "uf"]],
   ];
 
   for (const [schema, esperado] of obrigatorias) {
