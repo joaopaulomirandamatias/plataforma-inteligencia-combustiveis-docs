@@ -129,20 +129,95 @@ paths:
             Termo com menos de 3 caracteres é RECUSADO (422 `busca_curta`) — `%a%`
             varreria a tabela para devolver ruído que o usuário leria como resposta.
           schema: { type: string, minLength: 3 }
+        - name: bandeira
+          in: query
+          description: >
+            Bandeira como publicada no cadastro F01 (ex.: `VIBRA`,
+            `BANDEIRA BRANCA`). Igualdade exata, com collation `C`, sobre a
+            grafia normalizada da entrada (caixa alta, sem acento); o valor
+            aplicado volta em `filtros.bandeira`.
+          schema: { type: string, minLength: 1 }
+        - name: produto
+          in: query
+          description: >
+            Só postos com ao menos um fato público daquele produto conhecido no
+            `as_of`: preço publicado (F03/SLP, com `valor_venda` não nulo) OU
+            amostra PMQC vinculada (F02). Igualdade exata sobre o TEXTO da
+            fonte, normalizado (caixa alta, sem acento). As duas fontes NÃO
+            usam o mesmo vocabulário (ex.: `GASOLINA COMUM` no SLP,
+            `GASOLINA C COMUM` no PMQC): o filtro casa com qualquer uma delas e
+            não traduz uma na outra. O valor aplicado volta em `filtros.produto`.
+          schema: { type: string, minLength: 1 }
+        - name: com_resultado_qualidade
+          in: query
+          description: >
+            `true`: só postos com ao menos uma amostra PMQC vinculada ao
+            `posto_id` e conhecida no `as_of`, qualquer que seja o resultado.
+            `false`: só postos SEM amostra PMQC vinculada. Omitido: sem recorte.
+            O filtro fala de EXISTÊNCIA de dado público, nunca do resultado do
+            ensaio — não há filtro nem ordenação por resultado.
+          schema: { type: boolean }
+        - name: com_preco_ultima_pesquisa
+          in: query
+          description: >
+            `true`: só postos com preço publicado (`valor_venda` não nulo, de
+            qualquer produto) na pesquisa de preços mais recente conhecida no
+            `as_of` — a semana ANP mais recente em que a base tem algum preço
+            publicado. `false`: só postos SEM preço nessa semana. Omitido: sem
+            recorte. Não há filtro nem ordenação por valor de preço.
+          schema: { type: boolean }
+        - name: com_posicao_anp
+          in: query
+          description: >
+            `true`: só postos com posição publicada pela ANP (evidência
+            geográfica `GEO-ANP`) vigente no `as_of` e ligada ao cadastro F01
+            vigente. `false`: só postos sem essa evidência (podem ter ou não
+            geocodificação `GEO-01`). Omitido: sem recorte.
+          schema: { type: boolean }
+        - name: ordem
+          in: query
+          description: >
+            Ordenação da coleção. `posto_id` (padrão, comportamento anterior):
+            identificador canônico em ordem de byte. `nome`: razão social em
+            ordem de byte (collation `C`: maiúsculas antes de minúsculas, sem
+            regra linguística), com desempate por `posto_id` na mesma collation.
+            Não existe ordenação por preço nem por resultado de ensaio, de
+            propósito: com cobertura parcial das fontes, uma lista assim seria
+            lida como ranking de postos (ADR-005). O cursor é amarrado à
+            ordenação que o emitiu: cursor de uma ordenação usado em outra é
+            400 `cursor_invalido`.
+          schema: { type: string, enum: [posto_id, nome], default: posto_id }
         - $ref: "#/components/parameters/AsOf"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+      description: >
+        Coleção paginada por cursor keyset; `offset` não existe neste contrato.
+        Todos os filtros se combinam por E. Os filtros `com_*` falam de
+        EXISTÊNCIA de dado público vinculado ao `posto_id`, nunca do conteúdo
+        do dado: a coleção não ordena nem recorta por preço ou por resultado de
+        ensaio (ADR-005).
+
+
+        **Parâmetro desconhecido é recusado.** Qualquer parâmetro de consulta
+        fora da lista desta operação é 422 `parametro_desconhecido` — inclusive
+        `offset`. Ignorar em silêncio devolveria a coleção sem o recorte que o
+        cliente acredita ter pedido. Valor inválido em parâmetro conhecido
+        (booleano que não é booleano, `ordem` fora do enum, `limit` fora da
+        faixa) é 422 `parametro_invalido`.
       responses:
         "200":
           description: >
             Ordenação estável com COLLATE "C" — cursor keyset independente da
             collation do ambiente (armadilha 8). O campo `busca` ecoa o termo
-            aplicado: é o contrato antifalha-silenciosa — cliente que não vê o
-            eco sabe que a busca por nome não foi aplicada, em vez de exibir a
-            lista inteira como se fosse resultado.
+            aplicado e `filtros` ecoa o recorte efetivamente aplicado, já
+            normalizado; `ordem` ecoa a ordenação usada. É o contrato
+            antifalha-silenciosa — cliente que não vê o eco sabe que o recorte
+            não foi aplicado, em vez de exibir a lista inteira como se fosse
+            resultado.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaginaPostos" }
+        "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/mapa:
@@ -174,6 +249,28 @@ paths:
         é erro 422. O limite é duro e conta POSTOS; `truncado=true` manda o
         cliente reduzir o viewport/raio em vez de tentar paginar o universo
         inteiro de pontos.
+
+
+        **Ordem dos itens e critério de corte.** No modo `raio`, `itens` vem em
+        ordem CRESCENTE de `distancia_m`; postos à mesma distância são
+        desempatados por `posto_id` em ordem de byte (collation `C`), o que
+        torna a ordem total e igual entre execuções e ambientes. A distância de
+        um posto é a do ponto ESCOLHIDO para ele pela regra acima — a escolha
+        acontece antes da ordenação, e a distância nunca participa dela. O
+        corte do `limit` é aplicado SOBRE essa ordem: com `truncado=true`, os
+        itens devolvidos são os `limite` postos mais próximos do centro, e os
+        que ficam de fora são exatamente os que viriam depois — distância
+        maior ou, em empate exato com o último devolvido, `posto_id`
+        posterior. No modo `bbox`, a ordem é por `posto_id` (collation `C`) e o
+        corte segue essa ordem: os itens omitidos NÃO têm relação com a
+        posição no viewport, e por isso `truncado=true` ali pede um viewport
+        menor, não uma leitura de "o que ficou de fora".
+
+
+        Cada item carrega também `endereco` (F01) e as datas do dado público
+        mais recente de cada dimensão (`ultima_coleta_pmqc`,
+        `ultima_pesquisa_preco`), com a mesma semântica de `PostoResumo`. Os
+        filtros da coleção (`listarPostos`) não se aplicam ao mapa.
       parameters:
         - name: min_lat
           in: query
@@ -213,7 +310,9 @@ paths:
           description: >
             Um ponto por posto dentro do filtro solicitado; `posto_id` não se
             repete na lista. `distancia_m` é preenchida no modo raio e nula no
-            modo bbox.
+            modo bbox. Modo raio: ordem crescente de `distancia_m`, desempate por
+            `posto_id` (collation `C`); com `truncado=true`, os itens são os
+            `limite` postos mais próximos. Modo bbox: ordem por `posto_id`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MapaPostos" }
@@ -1043,22 +1142,88 @@ components:
                   endereço que deixou de existir — e não falha da execução.
     PostoResumo:
       type: object
+      additionalProperties: false
+      required:
+        - posto_id
+        - razao_social
+        - bandeira
+        - municipio
+        - uf
+        - endereco
+        - ultima_coleta_pmqc
+        - ultima_pesquisa_preco
+      description: >
+        Cartão do posto na coleção. Os três últimos campos dizem SE e QUANDO há
+        dado público vinculado ao `posto_id`, todos no `as_of` da consulta.
+        `null` significa "sem dado público vinculado" — nunca zero e nunca
+        aprovação. Não há contagem de ensaios, resultado, preço nem qualquer
+        número que permita ordenar postos (ADR-005): para o conteúdo, a ficha
+        (`getPosto`) e o contexto regional.
       properties:
         posto_id: { type: string }
         razao_social: { type: string }
-        bandeira: { type: string }
-        municipio: { type: string }
+        bandeira: { type: [string, "null"], description: "como publicada no cadastro F01; null quando a fonte não declara" }
+        municipio: { type: [string, "null"] }
         uf: { type: string }
+        endereco:
+          type: [string, "null"]
+          description: >
+            Logradouro e número exatamente como publicados pela F01 (campo de
+            endereço do cadastro, sem bairro nem município, que têm campo
+            próprio). null quando a fonte não publicou.
+        ultima_coleta_pmqc:
+          type: [string, "null"]
+          format: date
+          description: >
+            Data da coleta PMQC (F02) vinculada ao posto mais recente conhecida
+            no `as_of`, qualquer que seja o resultado dos ensaios. null: nenhuma
+            amostra PMQC vinculada.
+        ultima_pesquisa_preco:
+          type: [string, "null"]
+          format: date
+          description: >
+            Início (domingo) da semana ANP mais recente em que há preço
+            publicado do posto (F03/SLP, `valor_venda` não nulo, qualquer
+            produto), conhecida no `as_of`. Mesma semântica de `semana_inicio`
+            em `getPrecos`. null: nenhum preço publicado do posto.
+    FiltrosPostos:
+      type: object
+      additionalProperties: false
+      required:
+        - uf
+        - municipio
+        - bandeira
+        - produto
+        - com_resultado_qualidade
+        - com_preco_ultima_pesquisa
+        - com_posicao_anp
+      description: >
+        Recorte EFETIVAMENTE aplicado à coleção, já normalizado (caixa alta,
+        sem acento para os textos). `null` significa que o filtro não foi
+        aplicado. Contrato antifalha-silenciosa, como `FiltrosPrecos`.
+      properties:
+        uf: { type: [string, "null"] }
+        municipio: { type: [string, "null"] }
+        bandeira: { type: [string, "null"] }
+        produto: { type: [string, "null"] }
+        com_resultado_qualidade: { type: [boolean, "null"] }
+        com_preco_ultima_pesquisa: { type: [boolean, "null"] }
+        com_posicao_anp: { type: [boolean, "null"] }
     PaginaPostos:
       type: object
+      additionalProperties: false
+      required: [itens, proximo_cursor, as_of, busca, filtros, ordem]
       properties:
         itens: { type: array, items: { $ref: "#/components/schemas/PostoResumo" } }
         proximo_cursor: { type: [string, "null"] }
         as_of: { type: string, format: date-time }
         busca: { type: [string, "null"], description: termo de busca efetivamente aplicado (eco antifalha-silenciosa); null quando não houve q }
+        filtros: { $ref: "#/components/schemas/FiltrosPostos" }
+        ordem: { type: string, enum: [posto_id, nome], description: "ordenação efetivamente aplicada" }
 
     PontoMapa:
       type: object
+      additionalProperties: false
       required:
         - evidencia_id
         - posto_id
@@ -1070,6 +1235,9 @@ components:
         - coletado_em
         - fonte
         - localizador
+        - endereco
+        - ultima_coleta_pmqc
+        - ultima_pesquisa_preco
       properties:
         evidencia_id: { type: integer, description: "identificador da evidência geográfica ESCOLHIDA para representar o posto neste recorte; não é localização canônica, e pode mudar quando uma coleta nova chega" }
         posto_id: { type: string }
@@ -1095,9 +1263,13 @@ components:
         coletado_em: { type: string, format: date-time }
         fonte: { type: string, enum: [GEO-01, GEO-ANP] }
         localizador: { type: string, description: linhagem interna da evidência geográfica }
+        endereco: { type: [string, "null"], description: "mesma semântica de `PostoResumo.endereco`, do cadastro F01 vigente que originou o ponto" }
+        ultima_coleta_pmqc: { type: [string, "null"], format: date, description: "mesma semântica de `PostoResumo.ultima_coleta_pmqc`; null = sem amostra PMQC vinculada" }
+        ultima_pesquisa_preco: { type: [string, "null"], format: date, description: "mesma semântica de `PostoResumo.ultima_pesquisa_preco`; null = sem preço publicado do posto" }
 
     MapaPostos:
       type: object
+      additionalProperties: false
       required: [itens, truncado, modo, limite, as_of]
       properties:
         itens:
@@ -1105,12 +1277,17 @@ components:
           description: >
             Um item por posto; `posto_id` não se repete. Cada item é a evidência
             escolhida pela regra determinística descrita em `listarPostosMapa`.
+            Modo `raio`: ordem crescente de `distancia_m`, desempate por
+            `posto_id` (collation `C`). Modo `bbox`: ordem por `posto_id`
+            (collation `C`).
           items: { $ref: "#/components/schemas/PontoMapa" }
         truncado:
           type: boolean
           description: >
             true quando há mais POSTOS no filtro do que o `limite`; cliente deve
-            reduzir viewport/raio. Conta postos, não evidências.
+            reduzir viewport/raio. Conta postos, não evidências. No modo `raio`,
+            os itens devolvidos são os `limite` postos mais próximos do centro e
+            os omitidos são os mais distantes (ver `listarPostosMapa`).
         modo: { type: string, enum: [bbox, raio] }
         limite: { type: integer, minimum: 1, maximum: 1000 }
         as_of: { type: string, format: date-time }

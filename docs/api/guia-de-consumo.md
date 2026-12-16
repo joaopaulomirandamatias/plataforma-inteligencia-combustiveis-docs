@@ -148,9 +148,11 @@ GET /v1/precos?municipio=MACAPA&limit=100&cursor=MjAyNi0w...
 ```
 
 - A chave é **por coleção**: `/v1/precos` pagina sobre (semana, posto, produto) e `/v1/postos` sobre uma chave só. Cursor de outra coleção é recusado com `400 cursor_invalido` — a aridade não bate, e a alternativa seria uma página silenciosamente errada, que é pior que erro.
+- Em `/v1/postos` a chave depende também da **ordenação** (`ordem=posto_id`, o padrão, ou `ordem=nome` — razão social em ordem de byte, desempate por `posto_id`). Cursor emitido numa ordenação é recusado na outra com `400 cursor_invalido`. Não existe ordenação por preço nem por resultado de ensaio (ADR-005).
 - `limit` tem teto **duro**: 200 nas coleções paginadas, 1000 em `/v1/postos/mapa`. Pedir acima é `422`, nunca um corte silencioso.
 - `municipio` e `produto` são o **texto** como a ANP publica, não código IBGE — a PIC não tem código IBGE em nenhuma fonte. A entrada é normalizada (caixa alta, sem acento) e o valor efetivamente aplicado volta em `filtros` (e o termo de busca em `busca`, na coleção de postos). Esse eco é o contrato antifalha-silenciosa: quem recebe lista vazia lê qual recorte produziu o vazio, em vez de supor que o filtro não pegou.
 - `/v1/postos/mapa` **não pagina**: devolve no máximo um ponto por posto dentro do recorte e sinaliza `truncado=true` quando há mais postos que o limite. A resposta a `truncado` é reduzir viewport ou raio, não varrer o universo de pontos.
+- No **modo raio** a ordem é contratada: `distancia_m` crescente, desempate por `posto_id` (ordem de byte). Com `truncado=true`, os itens devolvidos são os `limite` postos mais próximos do centro e os omitidos são os mais distantes — o cliente não precisa reordenar. No modo bbox a ordem é por `posto_id`, e o corte não tem relação com a posição.
 
 > **Expiração de cursor: desenho, não implementado.** O runtime não expira cursor, não emite `cursor_expirado` e não tem janela de 24h. O que ele já recusa, com `400 cursor_invalido`, é cursor ilegível ou de outra coleção. Efeito prático: um cursor guardado continua válido enquanto a chave que ele ancora existir — o que não é promessa de contrato, é ausência de expiração.
 
@@ -169,9 +171,10 @@ Códigos que o runtime emite hoje:
 | `posto_nao_encontrado` | 404 | Nenhum cadastro vigente para o `posto_id` no `as_of` | Não re-tentar; conferir id e `as_of` |
 | `rota_nao_encontrada` | 404 | Caminho inexistente — inclui toda operação `planned`/`restricted` | Conferir a allowlist por `x-estado` |
 | `metodo_nao_permitido` | 405 | Método errado no caminho certo | Corrigir o método |
-| `cursor_invalido` | 400 | Cursor ilegível ou de outra coleção | Reiniciar a paginação sem cursor |
+| `cursor_invalido` | 400 | Cursor ilegível, de outra coleção ou de outra ordenação | Reiniciar a paginação sem cursor |
 | `busca_curta` | 422 | `q` com menos de 3 caracteres | Alongar o termo; `%a%` varreria a tabela para devolver ruído |
 | `parametro_invalido` | 422 | Falha de validação do parâmetro (formato, faixa, `limit` acima do teto) | Corrigir o pedido |
+| `parametro_desconhecido` | 422 | Parâmetro fora da lista de `GET /v1/postos` (inclusive `offset` ou um filtro com nome errado) | Usar só os parâmetros declarados; o recorte nunca é ignorado em silêncio |
 | `filtro_espacial_ausente` · `filtro_espacial_ambiguo` · `bbox_incompleto` · `bbox_invalido` · `raio_incompleto` · `versao_provedor_sem_provedor` | 422 | Recorte de `/v1/postos/mapa` mal formado | Informar exatamente um modo, completo |
 | `semana_nao_e_domingo` · `filtro_semana_ambiguo` · `intervalo_de_semanas_invalido` | 422 | Recorte de semana de `/v1/precos` mal formado | A semana ANP abre no domingo; `semana` não se mistura com `semana_de`/`semana_ate` |
 | `banco_indisponivel` | 503 | A base não respondeu | Re-tentar com backoff |
