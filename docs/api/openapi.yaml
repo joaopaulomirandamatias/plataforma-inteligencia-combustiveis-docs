@@ -14,7 +14,7 @@ info:
     ## `x-estado` — o que está NO AR, e o que está no papel
 
     Este documento descreve o contrato ALVO. Nem toda operação declarada aqui
-    é servida hoje: das treze operações, **seis respondem e sete devolvem
+    é servida hoje: das catorze operações, **oito respondem e seis devolvem
     404**. Um consumidor que trate o documento inteiro como disponível erra na
     maioria das chamadas. Por isso **toda operação carrega `x-estado`**, e é
     ele — não a presença no documento — que diz se dá para chamar:
@@ -430,13 +430,56 @@ paths:
   /v1/postos/{posto_id}/historico:
     get:
       tags: [postos]
-      summary: Linha do tempo consolidada de fatos
+      summary: Linha do tempo de fatos do posto, com campos tipados
       operationId: getHistorico
-      x-estado: planned
-      x-estado-motivo: >
-        Sem implementação. A ficha do posto (`getPosto`) já devolve
-        `fatos_recentes` com fonte e localizador, limitados por tipo; a
-        linha do tempo paginada e completa é card próprio.
+      x-estado: implemented
+      security: []
+      description: >
+        Linha do tempo paginada dos fatos públicos do posto, um objeto por
+        fato, com campos ESTRUTURADOS conforme o `tipo` — o consumidor não
+        precisa extrair valores de frase nenhuma. Todo item traz `tipo`,
+        `data_validade`, `fonte` e `localizador`; o resto depende do tipo
+        (discriminador `tipo`):
+
+
+        - `cadastro` (F01): versão do cadastro de revendedor — `razao_social`,
+          `cnpj`, `bandeira`, `endereco`, `municipio`, `uf`. `data_validade` é
+          o início da validade da versão, que é a data da COLETA (armadilha 7:
+          a ANP não declara data de publicação). Cada versão é um retrato
+          completo; o consumidor compara versões vizinhas para ver o que mudou.
+
+        - `pmqc` (F02): um ENSAIO de amostra — `data_coleta`, `produto`,
+          `grupo_produto`, `ensaio`, `resultado`, `unidade`, `conforme`
+          (triestado) e `classificacao`. Resultado não conforme é fato sobre o
+          ensaio, não juízo sobre o posto.
+
+        - `preco` (F03): observação semanal — `produto`, `valor_venda`
+          (nominal, `null` quando a fonte não publicou preço; nunca zero),
+          `unidade`, `semana_inicio`, `semana_fim`.
+
+
+        **Os mesmos fatos da ficha.** Para o mesmo `as_of`, cada item de
+        `fatos_recentes` da ficha (`getPosto`) dos tipos acima aparece aqui;
+        a ficha é um recorte limitado por tipo, o histórico é a sequência
+        completa. Seleção bitemporal idêntica à da ficha: versão conhecida no
+        `as_of` (`transacao @> as_of`) e validade iniciada até o `as_of`.
+        Existência do posto é a mesma pergunta da ficha: sem cadastro vigente
+        no `as_of`, `404 posto_nao_encontrado`.
+
+
+        **Fora do histórico público.** `atendimento` (F06, Procon/Sindec) não é
+        servido aqui enquanto o gate de privacidade estiver aberto: a lista
+        completa por posto equivaleria à contagem por posto que o gate proíbe.
+        `autuacao` e `aferição` não têm contrato público aprovado. Ausência de
+        item de um tipo significa ausência de registro no recorte, nunca
+        atestado.
+
+
+        Ordenação decrescente por início da validade, com desempate técnico
+        determinístico no servidor (collation `C`). Cursor keyset opaco, como
+        nas demais coleções; cursor de outra coleção é `400 cursor_invalido`.
+        Repita o mesmo `as_of` ao seguir o cursor — sem ele, cada página é
+        lida no instante da própria requisição.
       parameters:
         - $ref: "#/components/parameters/PostoId"
         - $ref: "#/components/parameters/AsOf"
@@ -444,10 +487,51 @@ paths:
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
-          description: Página de fatos datados com fonte e localizador.
+          description: Página de fatos datados, tipados, com fonte e localizador.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaginaHistorico" }
+              example:
+                posto_id: "posto-abc123"
+                as_of: "2026-08-02T00:00:00Z"
+                versao_snapshot: "cargas/F01:3,F02:2,F03:7"
+                limite: 50
+                proximo_cursor: null
+                itens:
+                  - tipo: "preco"
+                    data_validade: "2026-07-26"
+                    fonte: "F03"
+                    localizador: "precos.csv@sha256:abcd…:42"
+                    produto: "GASOLINA COMUM"
+                    valor_venda: 6.199
+                    unidade: "R$ / litro"
+                    semana_inicio: "2026-07-26"
+                    semana_fim: "2026-08-02"
+                  - tipo: "pmqc"
+                    data_validade: "2026-06-12"
+                    fonte: "F02"
+                    localizador: "pmqc.csv@sha256:ef01…:7"
+                    data_coleta: "2026-06-12"
+                    produto: "GASOLINA C COMUM"
+                    grupo_produto: "GASOLINA"
+                    ensaio: "Cor"
+                    resultado: "Amarela"
+                    unidade: null
+                    conforme: true
+                    classificacao: "conforme"
+                  - tipo: "cadastro"
+                    data_validade: "2026-01-01"
+                    fonte: "F01"
+                    localizador: "cadastro.csv@sha256:0123…:2"
+                    razao_social: "POSTO EXEMPLO LTDA"
+                    cnpj: "11222333000181"
+                    bandeira: "VIBRA"
+                    endereco: "RUA EXEMPLO, 1, CENTRO, MACAPA"
+                    municipio: "MACAPA"
+                    uf: "AP"
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/grupo:
     get:
@@ -508,6 +592,52 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PaginaRanking" }
         "403": { $ref: "#/components/responses/Problem" }
+
+  /v1/municipios:
+    get:
+      tags: [postos]
+      summary: Municípios com posto cadastrado numa UF
+      operationId: listarMunicipios
+      x-estado: implemented
+      security: []
+      description: >
+        Municípios que têm ao menos um posto com cadastro (F01) VIGENTE no
+        `as_of`, na UF pedida, com o nome na grafia em que a fonte o publica.
+        Serve para montar seletor de cidade: o `nome` devolvido funciona, sem
+        transformação, como filtro `municipio` em `listarPostos` (mesma fonte).
+        Em `getPrecos` o filtro compara com o texto da F03, que é outra
+        publicação da ANP; a grafia costuma coincidir, mas a rota não promete
+        que toda cidade daqui tenha preço lá.
+
+
+        Ordem alfabética por byte (collation `C`), independente do ambiente.
+        Sem contagem de postos por município, de propósito. Lista completa da
+        UF, sem paginação: o universo é limitado ao número de municípios da UF.
+        `uf` é obrigatória; sigla fora das 27 UFs é `422 uf_invalida`. UF sem
+        posto vigente no `as_of` devolve `itens: []` — ausência de registro no
+        recorte, não afirmação sobre o município.
+      parameters:
+        - name: uf
+          in: query
+          required: true
+          description: Sigla da UF (uma das 27); caixa indiferente, ecoada em maiúsculas.
+          schema: { type: string, minLength: 2, maxLength: 2 }
+        - $ref: "#/components/parameters/AsOf"
+      responses:
+        "200":
+          description: Municípios da UF com posto vigente no `as_of`, em ordem de byte.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListaMunicipios" }
+              example:
+                uf: "AP"
+                as_of: "2026-08-02T00:00:00Z"
+                itens:
+                  - nome: "MACAPA"
+                    uf: "AP"
+                  - nome: "SANTANA"
+                    uf: "AP"
+        "422": { $ref: "#/components/responses/Problem" }
 
   /v1/precos:
     get:
@@ -1253,9 +1383,115 @@ components:
 
     PaginaHistorico:
       type: object
+      additionalProperties: false
+      required: [posto_id, as_of, versao_snapshot, limite, itens, proximo_cursor]
       properties:
-        itens: { type: array, items: { $ref: "#/components/schemas/Fato" } }
-        proximo_cursor: { type: string }
+        posto_id: { type: string }
+        as_of: { type: string, format: date-time }
+        versao_snapshot: { type: string, description: "mesma semântica de `Posto.versao_snapshot`" }
+        limite: { type: integer, minimum: 1, maximum: 200, description: "limite DURO aplicado; pedir acima do teto é 422, nunca corte silencioso" }
+        itens:
+          type: array
+          description: >
+            Fatos em ordem decrescente de `data_validade`. Vazio significa
+            "nenhum fato público no recorte" — nunca atestado sobre o posto.
+          items: { $ref: "#/components/schemas/ItemHistorico" }
+        proximo_cursor:
+          type: [string, "null"]
+          description: >
+            Cursor keyset opaco da próxima página; `null` na última. Não
+            interprete nem construa cursores.
+
+    ItemHistorico:
+      description: >
+        Um fato do histórico. O campo `tipo` discrimina o formato; cada formato
+        é fechado e traz os campos próprios do tipo, já estruturados.
+      oneOf:
+        - $ref: "#/components/schemas/FatoHistoricoCadastro"
+        - $ref: "#/components/schemas/FatoHistoricoPMQC"
+        - $ref: "#/components/schemas/FatoHistoricoPreco"
+      discriminator:
+        propertyName: tipo
+        mapping:
+          cadastro: "#/components/schemas/FatoHistoricoCadastro"
+          pmqc: "#/components/schemas/FatoHistoricoPMQC"
+          preco: "#/components/schemas/FatoHistoricoPreco"
+
+    FatoHistoricoCadastro:
+      type: object
+      additionalProperties: false
+      required: [tipo, data_validade, fonte, localizador, razao_social, cnpj, bandeira, endereco, municipio, uf]
+      description: Versão do cadastro de revendedor (F01), retrato completo.
+      properties:
+        tipo: { type: string, const: cadastro }
+        data_validade: { type: string, format: date, description: "início da validade da versão — data da coleta (armadilha 7)" }
+        fonte: { type: string }
+        localizador: { type: string, description: linhagem até a origem }
+        razao_social: { type: string }
+        cnpj: { type: string, description: chave pública da fonte F01 — dado público de PJ }
+        bandeira: { type: [string, "null"], description: "bandeira registrada; `null` quando a fonte não declara" }
+        endereco: { type: [string, "null"], description: "logradouro, bairro e município, como na ficha" }
+        municipio: { type: [string, "null"], description: "nome do município, como publicado pela fonte" }
+        uf: { type: string }
+
+    FatoHistoricoPMQC:
+      type: object
+      additionalProperties: false
+      required: [tipo, data_validade, fonte, localizador, data_coleta, produto, grupo_produto, ensaio, resultado, unidade, conforme, classificacao]
+      description: >
+        Um ensaio de amostra do PMQC (F02). Classificação é fato sobre o
+        ensaio, não juízo sobre o posto.
+      properties:
+        tipo: { type: string, const: pmqc }
+        data_validade: { type: string, format: date }
+        fonte: { type: string }
+        localizador: { type: string, description: linhagem até a origem }
+        data_coleta: { type: string, format: date }
+        produto: { type: string, description: produto como publicado pela fonte }
+        grupo_produto: { type: [string, "null"], description: grupo normalizado do produto quando a fonte o permite }
+        ensaio: { type: string }
+        resultado: { type: [string, "null"], description: valor textual publicado pela fonte; não é convertido em score }
+        unidade: { type: [string, "null"] }
+        conforme: { type: [boolean, "null"], description: "valor tri-state da fonte; `null` significa não classificado" }
+        classificacao: { type: string, enum: [conforme, não conforme, não classificado] }
+
+    FatoHistoricoPreco:
+      type: object
+      additionalProperties: false
+      required: [tipo, data_validade, fonte, localizador, produto, valor_venda, unidade, semana_inicio, semana_fim]
+      description: Observação de preço da semana ANP (F03), nominal, na unidade da fonte.
+      properties:
+        tipo: { type: string, const: preco }
+        data_validade: { type: string, format: date, description: "igual a `semana_inicio`" }
+        fonte: { type: string }
+        localizador: { type: string, description: linhagem até a origem }
+        produto: { type: string, description: "texto do produto como a ANP publica" }
+        valor_venda:
+          type: [number, "null"]
+          description: "preço nominal; `null` quando a fonte publicou a observação sem preço de venda — nunca zero"
+        unidade: { type: [string, "null"], description: "unidade da fonte, ex.: R$ / litro" }
+        semana_inicio: { type: string, format: date, description: "início da semana ANP [domingo, domingo+7)" }
+        semana_fim: { type: string, format: date, description: "fim exclusivo da semana ANP (domingo+7)" }
+
+    ListaMunicipios:
+      type: object
+      additionalProperties: false
+      required: [uf, as_of, itens]
+      properties:
+        uf: { type: string, description: "UF aplicada, em maiúsculas (eco antifalha-silenciosa)" }
+        as_of: { type: string, format: date-time }
+        itens:
+          type: array
+          description: em ordem de byte do nome (collation `C`); vazio quando a UF não tem posto vigente no `as_of`
+          items: { $ref: "#/components/schemas/Municipio" }
+
+    Municipio:
+      type: object
+      additionalProperties: false
+      required: [nome, uf]
+      properties:
+        nome: { type: string, description: "nome como publicado pela fonte (F01); use sem transformação no filtro `municipio`" }
+        uf: { type: string }
     PaginaRanking:
       type: object
       properties:
