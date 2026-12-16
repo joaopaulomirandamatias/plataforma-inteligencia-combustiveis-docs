@@ -177,11 +177,11 @@ Códigos que o runtime emite hoje:
 | `cursor_invalido` | 400 | Cursor ilegível, de outra coleção ou de outra ordenação | Reiniciar a paginação sem cursor |
 | `uf_invalida` | 422 | `uf` de `/v1/municipios` fora das 27 siglas | Corrigir a sigla; UF válida sem posto devolve `200` com lista vazia |
 | `busca_curta` | 422 | `q` com menos de 3 caracteres | Alongar o termo; `%a%` varreria a tabela para devolver ruído |
-| `parametro_invalido` | 422 | Falha de validação do parâmetro (formato, faixa, `limit` acima do teto) | Corrigir o pedido |
+| `parametro_invalido` | 422 | Falha de validação do parâmetro (formato, faixa, `limit` acima do teto, texto acima do `maxLength`, caractere NUL, `posto_id` fora do formato em `/v1/precos`). O `detail` não repete o valor enviado | Corrigir o pedido |
 | `parametro_desconhecido` | 422 | Parâmetro fora da lista de `GET /v1/postos` (inclusive `offset` ou um filtro com nome errado) | Usar só os parâmetros declarados; o recorte nunca é ignorado em silêncio |
 | `filtro_espacial_ausente` · `filtro_espacial_ambiguo` · `bbox_incompleto` · `bbox_invalido` · `raio_incompleto` · `versao_provedor_sem_provedor` | 422 | Recorte de `/v1/postos/mapa` mal formado | Informar exatamente um modo, completo |
 | `semana_nao_e_domingo` · `filtro_semana_ambiguo` · `intervalo_de_semanas_invalido` | 422 | Recorte de semana de `/v1/precos` mal formado | A semana ANP abre no domingo; `semana` não se mistura com `semana_de`/`semana_ate` |
-| `banco_indisponivel` | 503 | A base não respondeu | Re-tentar com backoff |
+| `banco_indisponivel` | 503 | A base não respondeu, ou a consulta passou do tempo-limite do serviço e foi cancelada | Re-tentar com backoff; se persistir com o mesmo recorte, estreitar o filtro |
 | `erro_interno` | 500 | Falha não prevista, já registrada com o `correlation_id` | Re-tentar; reportar o `correlation_id` |
 
 > **Desenho, não implementado:** `escopo_negado`, `quota_excedida`, `cursor_expirado`, `cobertura_insuficiente` e `as_of_anterior_a_base` pertencem a autenticação, quota, expiração de cursor e score — nada disso existe no runtime, e **nenhum** desses códigos é emitido hoje. Não escreva tratamento para eles esperando exercitá-lo. Em particular, `as_of` antes do piso da base devolve `200` com lista vazia **em coleção** e `404 posto_nao_encontrado` **em recurso único** — nunca um código próprio de "as_of fora da base".

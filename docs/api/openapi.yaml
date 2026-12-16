@@ -114,6 +114,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Saude" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos:
     get:
@@ -132,7 +133,7 @@ paths:
             Nome do município como publicado pela fonte. NÃO é código IBGE — a
             PIC não tem código IBGE em nenhuma fonte, e este filtro nunca o
             aceitou. A entrada é normalizada (caixa alta, sem acento).
-          schema: { type: string }
+          schema: { type: string, maxLength: 100 }
         - name: q
           in: query
           description: >
@@ -140,7 +141,7 @@ paths:
             se sobram só separadores de CNPJ é CNPJ, qualquer letra torna textual.
             Termo com menos de 3 caracteres é RECUSADO (422 `busca_curta`) — `%a%`
             varreria a tabela para devolver ruído que o usuário leria como resposta.
-          schema: { type: string, minLength: 3 }
+          schema: { type: string, minLength: 3, maxLength: 100 }
         - name: bandeira
           in: query
           description: >
@@ -148,7 +149,7 @@ paths:
             `BANDEIRA BRANCA`). Igualdade exata, com collation `C`, sobre a
             grafia normalizada da entrada (caixa alta, sem acento); o valor
             aplicado volta em `filtros.bandeira`.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: produto
           in: query
           description: >
@@ -159,7 +160,7 @@ paths:
             usam o mesmo vocabulário (ex.: `GASOLINA COMUM` no SLP,
             `GASOLINA C COMUM` no PMQC): o filtro casa com qualquer uma delas e
             não traduz uma na outra. O valor aplicado volta em `filtros.produto`.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: com_resultado_qualidade
           in: query
           description: >
@@ -215,7 +216,10 @@ paths:
         `offset`. Ignorar em silêncio devolveria a coleção sem o recorte que o
         cliente acredita ter pedido. Valor inválido em parâmetro conhecido
         (booleano que não é booleano, `ordem` fora do enum, `limit` fora da
-        faixa) é 422 `parametro_invalido`.
+        faixa, texto acima do `maxLength`, caractere NUL) é 422
+        `parametro_invalido`. O `detail` do 422 não repete o valor recebido, e
+        o de `parametro_desconhecido` lista no máximo 5 nomes, cada um cortado
+        em 40 caracteres.
       responses:
         "200":
           description: >
@@ -231,6 +235,7 @@ paths:
               schema: { $ref: "#/components/schemas/PaginaPostos" }
         "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/mapa:
     get:
@@ -308,11 +313,11 @@ paths:
         - name: provedor
           in: query
           description: Filtro opcional da evidência geográfica; não define canonicidade.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: versao_provedor
           in: query
           description: Filtro opcional da versão do provedor; exige `provedor`.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - $ref: "#/components/parameters/AsOf"
         - name: limit
           in: query
@@ -329,6 +334,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/MapaPostos" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}:
     get:
@@ -356,6 +362,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Posto" }
         "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/contexto-regional:
     get:
@@ -426,6 +433,7 @@ paths:
                         amostras: 57
                         cobertura_suficiente: true
         "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/historico:
     get:
@@ -532,6 +540,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/grupo:
     get:
@@ -638,6 +647,7 @@ paths:
                   - nome: "SANTANA"
                     uf: "AP"
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/precos:
     get:
@@ -707,13 +717,17 @@ paths:
           description: >
             Identificador canônico do posto (ADR-003), comparado exatamente
             como enviado — não passa pela normalização de grafia da ANP.
-          schema: { type: string, minLength: 1 }
+            Formato: letras, dígitos, `-` e `_`, começando por letra ou
+            dígito, até 64 caracteres (o id emitido hoje é um uuid em texto).
+            Fora do formato é `422 parametro_invalido` — o filtro não chega à
+            base, então não há lista vazia ambígua.
+          schema: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
         - name: produto
           in: query
           description: >
             Texto do produto como a ANP publica (ex.: `GASOLINA COMUM`,
             `ETANOL`). Igualdade exata sobre a grafia normalizada.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: uf
           in: query
           schema: { type: string, minLength: 2, maxLength: 2 }
@@ -722,7 +736,7 @@ paths:
           description: >
             Nome do município como a ANP publica (ex.: `MACAPA`). NÃO é código
             IBGE — a PIC não tem código IBGE em nenhuma fonte.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: semana
           in: query
           description: "Domingo de início da semana ANP (`AAAA-MM-DD`)."
@@ -790,6 +804,7 @@ paths:
                   semana_ate: null
         "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/webhooks/assinaturas:
     post:
@@ -885,8 +900,13 @@ components:
       name: posto_id
       in: path
       required: true
-      schema: { type: string }
-      description: Identificador canônico (ADR-003).
+      schema: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
+      description: >
+        Identificador canônico (ADR-003): letras, dígitos, `-` e `_`, começando
+        por letra ou dígito, até 64 caracteres (o id emitido hoje é um uuid em
+        texto). No CAMINHO, um id fora do formato responde `404
+        posto_nao_encontrado`, como um id bem formado que não existe — não há
+        posto com esse id —, e o `detail` não repete o valor recebido.
     AsOf:
       name: as_of
       in: query
@@ -912,8 +932,10 @@ components:
     Cursor:
       name: cursor
       in: query
-      schema: { type: string }
-      description: Cursor keyset opaco da página anterior.
+      schema: { type: string, maxLength: 512 }
+      description: >
+        Cursor keyset opaco da página anterior. Cursor recusado (`400
+        cursor_invalido`) traz mensagem fixa, sem o conteúdo decodificado.
     Limit:
       name: limit
       in: query
