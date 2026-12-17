@@ -821,16 +821,19 @@ paths:
       x-estado: implemented
       security: []
       description: >
-        Registra o aparelho do app pelo identificador ALEATÓRIO que o próprio
-        app gerou e, opcionalmente, pelo token de push do Expo. Não há conta,
-        e-mail, telefone, nome, CPF nem localização: o corpo recusa qualquer
-        campo além destes dois (`422`). A resposta traz o `segredo` do
-        aparelho, gerado pelo servidor e exibido **uma única vez** — o
-        servidor guarda só o hash. Toda operação seguinte sobre o aparelho
-        exige o segredo em `X-Aparelho-Segredo`. Identificador já registrado
-        responde `409 aparelho_ja_registrado` e não é sobrescrito. Corpo acima
-        de 1024 bytes responde `413 corpo_grande_demais`. Com o serviço
-        desligado no ambiente, `503 alertas_desligados`.
+        Registra um aparelho do app, opcionalmente com o token de push do
+        Expo. O SERVIDOR gera o `aparelho_id` e o `segredo` (CSPRNG, 256 bits
+        cada; 43 caracteres base64url); o cliente não escolhe identificador.
+        Não há conta, e-mail, telefone, nome, CPF nem localização: o corpo
+        recusa qualquer campo além de `token_push` (`422`). O `segredo` é
+        exibido **uma única vez** — o servidor guarda só o hash. Toda operação
+        seguinte sobre o aparelho exige o segredo em `X-Aparelho-Segredo`. O
+        token de push é único entre aparelhos: registrar com um token que
+        outro aparelho usa tira o token do outro (que segue com a central,
+        sem push). Corpo acima de 1024 bytes, com ou sem Content-Length,
+        responde `413 corpo_grande_demais`. Acima do teto global de aparelhos
+        novos por hora, `429 limite_de_registros`. Com o serviço desligado no
+        ambiente, `503 alertas_desligados`.
       requestBody:
         required: true
         content:
@@ -843,15 +846,15 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AparelhoRegistrado" }
               example:
-                aparelho_id: "3f1c9a2e-5b7d-4e1a-9c3b-2d8f6a4e7b10"
+                aparelho_id: "Zq7mR2xVt9KcB4nLw0PfH6sJd1YgE3uA8oTiN5bXkQc"
                 push_registrado: true
                 assinaturas: 0
                 limite_assinaturas: 60
                 inatividade_expira_dias: 180
                 segredo: "q8Vt3Jm0Yb2wXk6Lr1Nc9Pz4Hs7Ga5Fd0Ue3Ti8Oy2Wq"
-        "409": { $ref: "#/components/responses/Problem" }
         "413": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
   /v1/aparelhos/{aparelho_id}:
@@ -862,7 +865,8 @@ paths:
       x-estado: implemented
       security: []
       description: >
-        `token_push: null` desliga o push e mantém a central de alertas.
+        `token_push: null` desliga o push e mantém a central de alertas. Um
+        token que outro aparelho usa passa para este e sai do outro.
         Aparelho inexistente e segredo errado respondem o MESMO `401
         aparelho_nao_autorizado`.
       parameters:
@@ -990,7 +994,8 @@ paths:
         tem score nem ordenação por posto, e não traz o nome do posto — o app
         o resolve pelo `posto_id`. Ausência de alerta não atesta nada. Todo
         texto passou pelo Guardião de linguagem ao ser gravado e é conferido
-        de novo na leitura.
+        de novo na leitura. O push, quando ligado, leva no `data` SÓ o
+        `alerta_id`; o app busca o resto aqui.
       parameters:
         - $ref: "#/components/parameters/AparelhoId"
         - $ref: "#/components/parameters/SegredoAparelho"
@@ -1174,10 +1179,12 @@ components:
       name: aparelho_id
       in: path
       required: true
-      schema: { type: string, minLength: 22, maxLength: 64, pattern: "^[A-Za-z0-9_-]{22,64}$" }
+      schema: { type: string, minLength: 43, maxLength: 43, pattern: "^[A-Za-z0-9_-]{43}$" }
       description: >
-        Identificador aleatório gerado pelo app (ex.: uuid v4). Não é ligado a
-        pessoa nenhuma; fora do formato, responde `401 aparelho_nao_autorizado`.
+        Identificador aleatório gerado pelo SERVIDOR em `registrarAparelho`.
+        Não é ligado a pessoa nenhuma; fora do formato, responde `401
+        aparelho_nao_autorizado`. Aparece no caminho da URL: logs de borda o
+        veem (o segredo vai em cabeçalho).
     SegredoAparelho:
       name: X-Aparelho-Segredo
       in: header
@@ -2246,9 +2253,10 @@ components:
     NovoAparelho:
       type: object
       additionalProperties: false
-      required: [aparelho_id]
+      description: >
+        Corpo do registro. O identificador do aparelho NÃO vem do cliente;
+        `{}` registra sem push.
       properties:
-        aparelho_id: { type: string, minLength: 22, maxLength: 64, pattern: "^[A-Za-z0-9_-]{22,64}$" }
         token_push:
           type: [string, "null"]
           maxLength: 230
@@ -2283,7 +2291,7 @@ components:
       additionalProperties: false
       required: [aparelho_id, push_registrado, assinaturas, limite_assinaturas, inatividade_expira_dias, segredo]
       properties:
-        aparelho_id: { type: string }
+        aparelho_id: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: "gerado pelo servidor; guarde junto do segredo" }
         push_registrado: { type: boolean }
         assinaturas: { type: integer, minimum: 0 }
         limite_assinaturas: { type: integer, minimum: 1 }
