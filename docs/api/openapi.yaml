@@ -14,7 +14,7 @@ info:
     ## `x-estado` — o que está NO AR, e o que está no papel
 
     Este documento descreve o contrato ALVO. Nem toda operação declarada aqui
-    é servida hoje: das vinte e uma operações, **quinze respondem e seis
+    é servida hoje: das vinte e três operações, **dezessete respondem e seis
     devolvem 404**. Um consumidor que trate o documento inteiro como disponível erra
     nas chamadas que estão só no papel. Por isso **toda operação carrega `x-estado`**, e é
     ele — não a presença no documento — que diz se dá para chamar:
@@ -97,6 +97,11 @@ tags:
     description: >
       Alertas de publicação nova para o app (APP-31), sem conta de pessoa:
       aparelho anônimo, assinatura por posto e tipo, e central de alertas.
+  - name: guia
+    description: >
+      Guia do consumidor (APP-10): conteúdo versionado em que cada item traz
+      as próprias referências oficiais. Só sai item aprovado pela revisão
+      jurídica; enquanto não houver nenhum, a coleção vem vazia com aviso.
   - name: webhooks
     description: Assinaturas de notificações para integrações autorizadas.
   - name: datasets
@@ -1046,6 +1051,87 @@ paths:
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
+  /v1/guia:
+    get:
+      tags: [guia]
+      summary: Guia do consumidor (somente itens aprovados)
+      operationId: obterGuia
+      x-estado: implemented
+      security: []
+      description: >
+        As quatro seções do guia do consumidor, sempre nesta ordem e sempre
+        presentes: `testes-no-posto`, `informacoes-no-posto`,
+        `canais-oficiais` e `pmqc`. A ordem dos itens é a de `ordem`.
+
+
+        **Só sai item aprovado pela revisão jurídica**, com ao menos uma
+        referência oficial conferida (`referencias[]` nunca vem vazio). Item em
+        rascunho ou em revisão não sai, em nenhuma condição. Enquanto nenhum
+        item estiver aprovado, a resposta é 200 com seções vazias,
+        `estado: aguardando_revisao` e `aviso` explicando — não é erro.
+
+
+        `versao` muda se, e somente se, o conteúdo devolvido muda: o cliente
+        pode guardá-la e comparar. `atualizado_em` é o instante da publicação
+        mais recente entre os itens devolvidos (`null` se nenhum). Quem
+        escreveu ou aprovou não faz parte da borda pública.
+
+
+        Com `uf`, saem os itens nacionais (`uf: null`) e os daquela UF. Sem
+        `uf`, saem todos. Outro parâmetro é `422 parametro_desconhecido`.
+      parameters:
+        - $ref: "#/components/parameters/UfGuia"
+      responses:
+        "200":
+          description: Guia com as quatro seções; itens somente aprovados.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Guia" }
+              example:
+                versao: "3f1c0a9b7d2e4c55"
+                atualizado_em: null
+                estado: aguardando_revisao
+                aviso: >-
+                  O conteúdo do guia aguarda revisão jurídica. Nenhum item foi
+                  publicado ainda; cada item só é servido depois de aprovado,
+                  com a referência oficial conferida.
+                uf: null
+                secoes:
+                  - { secao: testes-no-posto, itens: [] }
+                  - { secao: informacoes-no-posto, itens: [] }
+                  - { secao: canais-oficiais, itens: [] }
+                  - { secao: pmqc, itens: [] }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/guia/{secao}:
+    get:
+      tags: [guia]
+      summary: Uma seção do guia do consumidor (somente itens aprovados)
+      operationId: obterSecaoGuia
+      x-estado: implemented
+      security: []
+      description: >
+        Mesma regra de `obterGuia`, para uma seção. Seção fora da lista
+        fechada é `404 secao_nao_encontrada`; seção conhecida sem item
+        aprovado é 200 com `itens: []` e `estado: aguardando_revisao`.
+        `versao` aqui é a do conteúdo DESTA seção.
+      parameters:
+        - name: secao
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/SecaoGuiaId" }
+        - $ref: "#/components/parameters/UfGuia"
+      responses:
+        "200":
+          description: Itens aprovados da seção.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecaoGuia" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
   /v1/webhooks/assinaturas:
     post:
       tags: [webhooks]
@@ -1187,6 +1273,14 @@ components:
       schema: { type: string, format: uuid }
       description: Obrigatória em todo POST com efeito.
 
+    UfGuia:
+      name: uf
+      in: query
+      required: false
+      description: >
+        Sigla de uma das 27 UFs (caixa indiferente, ecoada em maiúsculas).
+        Devolve os itens nacionais e os desta UF.
+      schema: { type: string, minLength: 2, maxLength: 2 }
     AparelhoId:
       name: aparelho_id
       in: path
@@ -2270,6 +2364,106 @@ components:
         limite: { type: integer, minimum: 1, maximum: 1000 }
         as_of: { type: string, format: date-time }
 
+    SecaoGuiaId:
+      type: string
+      enum: [testes-no-posto, informacoes-no-posto, canais-oficiais, pmqc]
+    EnvelopeGuia:
+      type: object
+      required: [versao, atualizado_em, estado, aviso, uf]
+      properties:
+        versao:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+          description: SHA-256 (16 primeiros hex) do conteúdo devolvido.
+        atualizado_em:
+          type: [string, "null"]
+          format: date-time
+          description: publicação mais recente entre os itens devolvidos; null sem itens.
+        estado:
+          type: string
+          enum: [publicado, aguardando_revisao]
+          description: "`aguardando_revisao` quando não há item aprovado no recorte."
+        aviso:
+          type: [string, "null"]
+          description: explicação para coleção vazia; null quando há itens.
+        uf:
+          type: [string, "null"]
+          description: UF aplicada (eco), ou null.
+    Guia:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeGuia"
+        - type: object
+          required: [secoes]
+          properties:
+            secoes:
+              type: array
+              minItems: 4
+              maxItems: 4
+              items:
+                type: object
+                additionalProperties: false
+                required: [secao, itens]
+                properties:
+                  secao: { $ref: "#/components/schemas/SecaoGuiaId" }
+                  itens:
+                    type: array
+                    items: { $ref: "#/components/schemas/ItemGuia" }
+      unevaluatedProperties: false
+    SecaoGuia:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeGuia"
+        - type: object
+          required: [secao, itens]
+          properties:
+            secao: { $ref: "#/components/schemas/SecaoGuiaId" }
+            itens:
+              type: array
+              items: { $ref: "#/components/schemas/ItemGuia" }
+      unevaluatedProperties: false
+    ItemGuia:
+      type: object
+      additionalProperties: false
+      description: >
+        Uma afirmação do guia, aprovada pela revisão jurídica, com as próprias
+        referências. Texto puro (sem marcação), já conferido contra o léxico
+        bloqueado.
+      required: [item_id, secao, ordem, uf, texto, referencias]
+      properties:
+        item_id: { type: string, pattern: "^[a-z0-9][a-z0-9-]{2,63}$" }
+        secao: { $ref: "#/components/schemas/SecaoGuiaId" }
+        ordem: { type: integer, minimum: 0 }
+        uf:
+          type: [string, "null"]
+          description: null = item nacional.
+        texto: { type: string, maxLength: 2000 }
+        referencias:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ReferenciaGuia" }
+    ReferenciaGuia:
+      type: object
+      additionalProperties: false
+      required: [tipo, titulo, numero, artigo, data, url, conferida_em]
+      properties:
+        tipo:
+          type: string
+          enum: [norma, pagina_oficial]
+          description: "`norma` traz número e data; `pagina_oficial` é página de órgão público."
+        titulo: { type: string }
+        numero: { type: [string, "null"] }
+        artigo: { type: [string, "null"] }
+        data:
+          type: [string, "null"]
+          format: date
+          description: data da norma; null em `pagina_oficial`.
+        url:
+          type: string
+          format: uri
+          description: https em domínio oficial (gov.br, leg.br, jus.br, mp.br).
+        conferida_em:
+          type: string
+          format: date
+          description: data em que a referência foi conferida na fonte oficial.
     TipoAlerta:
       type: string
       enum: [qualidade_pmqc, preco_semanal, cadastro]
