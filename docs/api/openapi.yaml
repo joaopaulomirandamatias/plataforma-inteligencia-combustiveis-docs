@@ -1007,14 +1007,57 @@ components:
           $ref: "#/components/schemas/Declarado"
         contraditorio:
           type: array
-          description: Manifestações do posto sobre fatos exibidos.
+          maxItems: 50
+          description: >
+            Manifestações do posto sobre fatos exibidos (APP-21). Cada item é
+            uma MANIFESTAÇÃO DO POSTO — nunca correção do dado oficial: o fato
+            da fonte continua exibido como a fonte o publicou, e nada aqui o
+            altera, oculta ou reordena. Exibir sempre com `rotulo` e `aviso`.
+
+
+            Dois estados: `em_revisao` é um marcador neutro de que o posto
+            apontou possível erro da PLATAFORMA (vínculo ou leitura) e outra
+            pessoa do estabelecimento confirmou o pedido; não traz texto e não
+            diz que o fato está errado. `respondido` traz a manifestação que o
+            posto escreveu, aprovada por uma segunda pessoa do estabelecimento
+            e pela checagem automática de linguagem. Quem pediu, quem aprovou e
+            a organização não atravessam a borda.
+
+
+            Lista vazia quando o posto não tem manifestação, quando a ficha foi
+            pedida com `as_of` (não é bitemporal), ou quando a leitura está
+            desligada ou indisponível no ambiente — a falha esconde a
+            manifestação, nunca o dado oficial.
           items:
             type: object
             additionalProperties: false
             properties:
-              fato_ref: { type: string }
-              manifestacao: { type: string }
-              data: { type: string, format: date }
+              fato_ref:
+                type: string
+                maxLength: 160
+                description: >
+                  referência ao fato da ficha, na forma `secao[:parte...]`
+                  (ex. `fatos_recentes:autuacao:2026-11-03`, `qualidade_combustivel`)
+              manifestacao:
+                type: string
+                maxLength: 1000
+                description: texto do posto; presente só quando `estado` é `respondido`
+              data:
+                type: string
+                format: date
+                description: dia (Brasília) em que o item passou a ser exibido neste estado
+              estado:
+                type: string
+                enum: [em_revisao, respondido]
+              natureza:
+                type: string
+                enum: [declarado_pelo_estabelecimento]
+              rotulo:
+                type: string
+                description: rótulo de origem pronto para exibição (hoje "Manifestação do posto")
+              aviso:
+                type: string
+                description: frase pronta dizendo que a manifestação não altera o dado oficial
 
     Declarado:
       type: [object, "null"]
