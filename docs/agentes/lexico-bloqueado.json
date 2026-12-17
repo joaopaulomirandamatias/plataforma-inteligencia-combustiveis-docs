@@ -23,7 +23,9 @@
       "consequencia_de_errar": "Um `includes` cru acusa a frase legítima 'não é um posto aprovado', e a correção que se oferece sozinha é afrouxar a política."
     },
 
-    "normalizacao": "Acentos removidos (NFD/NFKD, descartando combinantes) e caixa baixa, dos DOIS lados da comparação. Por isso os radicais abaixo já vêm escritos sem acento.",
+    "normalizacao": "Antes de comparar, o texto passa por NFKC (largura total, ligaduras e formas de compatibilidade viram a letra comum) e perde todo caractere das categorias Unicode Cc (exceto a quebra de linha), Cf, Co e Cs — espaço de largura zero, hífen suave, marcas e sobreposições de direção, uso privado. Depois, acentos removidos (NFD/NFKD, descartando combinantes) e caixa baixa, dos DOIS lados da comparação. Por isso os radicais abaixo já vêm escritos sem acento.",
+
+    "porque_nfkc_e_invisiveis": "Sem isso, 'fra' + U+200B + 'ude' ou a palavra em largura total aparecem na tela como o termo bloqueado e passam pela comparação — a revisão de segurança de APP-20/APP-21 (M2) achou exatamente esse desvio. Além de normalizar para comparar, quem RECEBE texto livre de terceiro (declarado do posto, manifestação do contraditório) recusa o texto que contém esses caracteres, em vez de publicá-lo limpo em silêncio. Os casos em `casos_de_evasao` e `casos_de_texto_puro` são a régua comum dos espelhos.",
 
     "aviso": "Simplificar o detector para casamento por palavra inteira, ou para substring sem fronteira, reabre um buraco que já custou uma divergência silenciosa entre as duas camadas. Qualquer mudança aqui segue rito de ADR."
   },
@@ -47,5 +49,37 @@
     { "radical": "quadrilh",     "alcanca": "quadrilha, quadrilhas" },
     { "radical": "irregular",    "alcanca": "irregular, irregulares, irregularidade" },
     { "radical": "suspeit",      "alcanca": "suspeito, suspeita, suspeitos, suspeitas — o caso que motivou a correção" }
-  ]
+  ],
+
+  "casos_de_evasao": {
+    "$comentario": "Régua comum dos espelhos: o texto e os radicais que o detector acusa, na ordem do léxico (lista vazia = nada a acusar). Os testes de paridade da gestão e do núcleo leem esta lista; um espelho que decidir diferente fica vermelho.",
+    "casos": [
+      { "texto": "o posto cometeu fra\u200bude", "radicais": ["fraude"] },
+      { "texto": "amostra suspe\u00adita", "radicais": ["suspeit"] },
+      { "texto": "\uff46\uff52\uff41\uff55\uff44\uff45 na bomba", "radicais": ["fraude"] },
+      { "texto": "\uff23\uff55\uff4c\uff50\uff41\uff44\uff4f", "radicais": ["culpad"] },
+      { "texto": "ma\u0301fia", "radicais": ["mafia"] },
+      { "texto": "garan\u200dtido", "radicais": ["garantid"] },
+      { "texto": "quadri\u2060lha", "radicais": ["quadrilh"] },
+      { "texto": "\u202eirregular\u202c", "radicais": ["irregular"] },
+      { "texto": "posto aprovado e reprovado", "radicais": [] },
+      { "texto": "linha um\nlinha dois", "radicais": [] }
+    ]
+  },
+
+  "casos_de_texto_puro": {
+    "$comentario": "Texto livre de terceiro exibido na ficha pública é TEXTO PURO: quem recebe recusa marcação (< ou >), esquema de URL executável (javascript:, vbscript:, data:<tipo>) e caractere invisível (Cc exceto a quebra de linha, Cf, Co, Cs). `aceito` é o que todo lado decide. 'Data: 25/12' é português comum e passa.",
+    "casos": [
+      { "texto": "Abrimos às 6h. Data: 25/12 fechado.", "aceito": true },
+      { "texto": "linha um\nlinha dois", "aceito": true },
+      { "texto": "<b>oferta</b>", "aceito": false },
+      { "texto": "veja javascript:alert(1)", "aceito": false },
+      { "texto": "JavaScript : alert(1)", "aceito": false },
+      { "texto": "data:text/html;base64,PHA+", "aceito": false },
+      { "texto": "texto\u200bcom espaço invisível", "aceito": false },
+      { "texto": "direção \u202einvertida", "aceito": false },
+      { "texto": "tabulação\taqui", "aceito": false },
+      { "texto": "uso privado \ue000", "aceito": false }
+    ]
+  }
 }

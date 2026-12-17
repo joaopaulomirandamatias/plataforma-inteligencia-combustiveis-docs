@@ -1016,12 +1016,24 @@ components:
 
 
             Dois estados: `em_revisao` é um marcador neutro de que o posto
-            apontou possível erro da PLATAFORMA (vínculo ou leitura) e outra
-            pessoa do estabelecimento confirmou o pedido; não traz texto e não
-            diz que o fato está errado. `respondido` traz a manifestação que o
-            posto escreveu, aprovada por uma segunda pessoa do estabelecimento
-            e pela checagem automática de linguagem. Quem pediu, quem aprovou e
-            a organização não atravessam a borda.
+            apontou possível erro da PLATAFORMA (vínculo ou leitura) e a
+            equipe da plataforma, na triagem, aceitou analisar o pedido — o
+            próprio estabelecimento não consegue pôr o marcador. O marcador
+            não traz texto, não diz que o fato está errado e tem prazo: some
+            sozinho da ficha no vencimento (padrão de 30 dias, configurável
+            até 90) se a análise não terminar antes. `respondido` traz a
+            manifestação que o posto escreveu, aprovada por uma segunda pessoa
+            do estabelecimento (outra identidade, não só outro vínculo) e pela
+            checagem automática de linguagem; é texto do posto, não da
+            plataforma. Quem pediu, quem aprovou, quem triou e a organização
+            não atravessam a borda.
+
+
+            Quando mais de uma organização tem unidade ativa vinculada ao
+            mesmo posto, só a do vínculo mais antigo aparece (declarado e
+            contraditório pela mesma regra); a disputa vai para a fila de
+            operação da plataforma. Organização ou unidade suspensa some
+            inteira da ficha.
 
 
             Lista vazia quando o posto não tem manifestação, quando a ficha foi
@@ -1041,7 +1053,12 @@ components:
               manifestacao:
                 type: string
                 maxLength: 1000
-                description: texto do posto; presente só quando `estado` é `respondido`
+                description: >
+                  texto do posto; presente só quando `estado` é `respondido`.
+                  TEXTO PURO: sem marcação (`<`, `>`), sem esquema de URL
+                  executável e sem caractere de controle ou de formatação
+                  invisível (a única quebra admitida é `\n`). Exibir como
+                  texto, nunca interpretar como HTML ou Markdown.
               data:
                 type: string
                 format: date
@@ -1057,7 +1074,11 @@ components:
                 description: rótulo de origem pronto para exibição (hoje "Manifestação do posto")
               aviso:
                 type: string
-                description: frase pronta dizendo que a manifestação não altera o dado oficial
+                description: >
+                  frase pronta: em `respondido`, que a manifestação é do posto
+                  e não altera o dado oficial; em `em_revisao`, que o posto
+                  pediu a revisão e a plataforma aceitou analisar, sem indicar
+                  que o dado esteja errado
 
     Declarado:
       type: [object, "null"]
@@ -1079,6 +1100,16 @@ components:
         retira o item na próxima resposta depois que a projeção é atualizada
         (alvo operacional: 60 s). Nenhum identificador interno (autor,
         revisor, organização, unidade, publicação) atravessa a borda.
+
+
+        Todo texto deste bloco (nomes, descrições, exceções, produto,
+        unidade, título, texto e condições de promoção) é TEXTO PURO: o
+        posto não consegue publicar marcação (`<`, `>`), esquema de URL
+        executável, caractere de controle ou de formatação invisível, termo
+        do léxico bloqueado nem dado pessoal (CPF, e-mail, telefone), e a
+        borda omite o item que vier assim. Exibir como texto, nunca
+        interpretar como HTML ou Markdown. Horário publicado depois
+        substitui o anterior nos dias em comum.
 
 
         `null` quando: o posto não tem nada publicado; a ficha foi pedida com
