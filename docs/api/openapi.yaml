@@ -14,9 +14,9 @@ info:
     ## `x-estado` — o que está NO AR, e o que está no papel
 
     Este documento descreve o contrato ALVO. Nem toda operação declarada aqui
-    é servida hoje: das catorze operações, **oito respondem e seis devolvem
-    404**. Um consumidor que trate o documento inteiro como disponível erra na
-    maioria das chamadas. Por isso **toda operação carrega `x-estado`**, e é
+    é servida hoje: das vinte e uma operações, **quinze respondem e seis
+    devolvem 404**. Um consumidor que trate o documento inteiro como disponível erra
+    nas chamadas que estão só no papel. Por isso **toda operação carrega `x-estado`**, e é
     ele — não a presença no documento — que diz se dá para chamar:
 
     | `x-estado` | Significado | Servida hoje? |
@@ -93,6 +93,10 @@ tags:
     description: >
       Série de observações de preço (posto × produto × semana). Agregado de
       preço não vive aqui — vive na ficha, em `getContextoRegional`.
+  - name: alertas
+    description: >
+      Alertas de publicação nova para o app (APP-31), sem conta de pessoa:
+      aparelho anônimo, assinatura por posto e tipo, e central de alertas.
   - name: webhooks
     description: Assinaturas de notificações para integrações autorizadas.
   - name: datasets
@@ -809,6 +813,222 @@ paths:
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
+  /v1/aparelhos:
+    post:
+      tags: [alertas]
+      summary: Registrar aparelho para alertas (sem conta)
+      operationId: registrarAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        Registra o aparelho do app pelo identificador ALEATÓRIO que o próprio
+        app gerou e, opcionalmente, pelo token de push do Expo. Não há conta,
+        e-mail, telefone, nome, CPF nem localização: o corpo recusa qualquer
+        campo além destes dois (`422`). A resposta traz o `segredo` do
+        aparelho, gerado pelo servidor e exibido **uma única vez** — o
+        servidor guarda só o hash. Toda operação seguinte sobre o aparelho
+        exige o segredo em `X-Aparelho-Segredo`. Identificador já registrado
+        responde `409 aparelho_ja_registrado` e não é sobrescrito. Corpo acima
+        de 1024 bytes responde `413 corpo_grande_demais`. Com o serviço
+        desligado no ambiente, `503 alertas_desligados`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NovoAparelho" }
+      responses:
+        "201":
+          description: Aparelho registrado; o segredo aparece só aqui.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AparelhoRegistrado" }
+              example:
+                aparelho_id: "3f1c9a2e-5b7d-4e1a-9c3b-2d8f6a4e7b10"
+                push_registrado: true
+                assinaturas: 0
+                limite_assinaturas: 60
+                inatividade_expira_dias: 180
+                segredo: "q8Vt3Jm0Yb2wXk6Lr1Nc9Pz4Hs7Ga5Fd0Ue3Ti8Oy2Wq"
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}:
+    patch:
+      tags: [alertas]
+      summary: Trocar ou apagar o token de push do aparelho
+      operationId: atualizarAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        `token_push: null` desliga o push e mantém a central de alertas.
+        Aparelho inexistente e segredo errado respondem o MESMO `401
+        aparelho_nao_autorizado`.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AtualizacaoAparelho" }
+      responses:
+        "200":
+          description: Estado atual do aparelho.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Aparelho" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [alertas]
+      summary: Apagar o aparelho e tudo dele
+      operationId: apagarAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        Apaga o aparelho, o token de push, todas as assinaturas e todos os
+        alertas da central. Não há recuperação; o segredo deixa de valer.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "204": { description: Apagado. }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}/assinaturas:
+    get:
+      tags: [alertas]
+      summary: Assinaturas do aparelho
+      operationId: listarAssinaturasAparelho
+      x-estado: implemented
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "200":
+          description: Combinações de posto e tipo de aviso ligadas neste aparelho.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListaAssinaturasAlerta" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}/assinaturas/{posto_id}/{tipo}:
+    put:
+      tags: [alertas]
+      summary: Ligar um tipo de aviso para um posto
+      operationId: assinarAlerta
+      x-estado: implemented
+      security: []
+      description: >
+        Opt-in explícito por posto e por tipo. Idempotente: `201` ao criar,
+        `200` se já existia. O detector só avisa sobre o que a base soube
+        DEPOIS da assinatura — assinar não dispara aviso sobre publicação
+        antiga. Teto por aparelho em `limite_assinaturas` (`409
+        limite_de_assinaturas`). Posto inexistente ou id fora do formato:
+        `404 posto_nao_encontrado`.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/PostoId"
+        - $ref: "#/components/parameters/TipoAlerta"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "200":
+          description: Já estava ligada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssinaturaAlerta" }
+        "201":
+          description: Ligada agora.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssinaturaAlerta" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [alertas]
+      summary: Desligar um tipo de aviso para um posto
+      operationId: desassinarAlerta
+      x-estado: implemented
+      security: []
+      description: >
+        Remove a assinatura (não a desativa). Repetir também responde `204`.
+        Alertas já gravados na central continuam lá até a retenção.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/PostoId"
+        - $ref: "#/components/parameters/TipoAlerta"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "204": { description: Desligada. }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}/alertas:
+    get:
+      tags: [alertas]
+      summary: Central de alertas do aparelho
+      operationId: listarAlertasAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        Do mais novo para o mais antigo, por cursor keyset. Cada alerta diz,
+        em campos separados, **o que disparou** (fonte e data), a
+        **cobertura** da fonte e **o que fazer** (abrir a ficha e ler). Alerta
+        avisa que uma fonte publicou algo; não indica problema no posto, não
+        tem score nem ordenação por posto, e não traz o nome do posto — o app
+        o resolve pelo `posto_id`. Ausência de alerta não atesta nada. Todo
+        texto passou pelo Guardião de linguagem ao ser gravado e é conferido
+        de novo na leitura.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 64 }
+          description: Cursor opaco da página anterior; recusado com `400 cursor_invalido`.
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Página da central.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaginaAlertas" }
+              example:
+                aparelho_id: "3f1c9a2e-5b7d-4e1a-9c3b-2d8f6a4e7b10"
+                limite: 50
+                proximo_cursor: null
+                itens:
+                  - alerta_id: 812
+                    posto_id: "posto-abc123"
+                    tipo: qualidade_pmqc
+                    tipo_rotulo: "Nova coleta de qualidade (PMQC)"
+                    titulo: "Nova coleta PMQC publicada"
+                    o_que_disparou: "A ANP publicou no PMQC uma nova coleta de amostra deste posto, feita em 03/12/2026 (produto: Gasolina comum)."
+                    cobertura: "O PMQC é amostral: o resultado vale para o produto e a data da coleta, não para outros dias nem para outros produtos."
+                    o_que_fazer: "Abra a ficha do posto para ver o resultado de cada ensaio, com fonte e data."
+                    data_referencia: "2026-12-03"
+                    fonte: F02
+                    fonte_rotulo: "ANP · PMQC"
+                    criado_em: "2026-12-15T09:12:00Z"
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
   /v1/webhooks/assinaturas:
     post:
       tags: [webhooks]
@@ -949,6 +1169,26 @@ components:
       required: true
       schema: { type: string, format: uuid }
       description: Obrigatória em todo POST com efeito.
+
+    AparelhoId:
+      name: aparelho_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 22, maxLength: 64, pattern: "^[A-Za-z0-9_-]{22,64}$" }
+      description: >
+        Identificador aleatório gerado pelo app (ex.: uuid v4). Não é ligado a
+        pessoa nenhuma; fora do formato, responde `401 aparelho_nao_autorizado`.
+    SegredoAparelho:
+      name: X-Aparelho-Segredo
+      in: header
+      required: true
+      schema: { type: string, maxLength: 128 }
+      description: Segredo devolvido uma única vez por `registrarAparelho`.
+    TipoAlerta:
+      name: tipo
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/TipoAlerta" }
 
   responses:
     Problem:
@@ -1993,6 +2233,109 @@ components:
         modo: { type: string, enum: [bbox, raio] }
         limite: { type: integer, minimum: 1, maximum: 1000 }
         as_of: { type: string, format: date-time }
+
+    TipoAlerta:
+      type: string
+      enum: [qualidade_pmqc, preco_semanal, cadastro]
+      description: >
+        `qualidade_pmqc`: nova coleta PMQC publicada para o posto
+        (ColetaPMQCRegistrada). `preco_semanal`: nova semana com preço do posto
+        na pesquisa da ANP (PrecoSemanalRegistrado; um aviso por semana).
+        `cadastro`: a relação de revendedores da ANP mudou razão social, CNPJ,
+        bandeira, endereço ou autorização do posto, ou deixou de trazê-lo.
+    NovoAparelho:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id]
+      properties:
+        aparelho_id: { type: string, minLength: 22, maxLength: 64, pattern: "^[A-Za-z0-9_-]{22,64}$" }
+        token_push:
+          type: [string, "null"]
+          maxLength: 230
+          pattern: "^Expo(nent)?PushToken\\[[A-Za-z0-9_-]{1,200}\\]$"
+          description: Token do Expo. Ausente ou `null` = sem push; a central funciona igual.
+    AtualizacaoAparelho:
+      type: object
+      additionalProperties: false
+      required: [token_push]
+      properties:
+        token_push:
+          type: [string, "null"]
+          maxLength: 230
+          pattern: "^Expo(nent)?PushToken\\[[A-Za-z0-9_-]{1,200}\\]$"
+    Aparelho:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, push_registrado, assinaturas, limite_assinaturas, inatividade_expira_dias]
+      properties:
+        aparelho_id: { type: string }
+        push_registrado: { type: boolean }
+        assinaturas: { type: integer, minimum: 0 }
+        limite_assinaturas: { type: integer, minimum: 1 }
+        inatividade_expira_dias:
+          type: integer
+          minimum: 1
+          description: >
+            Sem nenhuma chamada do aparelho por este número de dias, o
+            aparelho é apagado com token, assinaturas e alertas.
+    AparelhoRegistrado:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, push_registrado, assinaturas, limite_assinaturas, inatividade_expira_dias, segredo]
+      properties:
+        aparelho_id: { type: string }
+        push_registrado: { type: boolean }
+        assinaturas: { type: integer, minimum: 0 }
+        limite_assinaturas: { type: integer, minimum: 1 }
+        inatividade_expira_dias: { type: integer, minimum: 1 }
+        segredo: { type: string, description: "exibido uma única vez; guarde no armazenamento seguro do aparelho" }
+    AssinaturaAlerta:
+      type: object
+      additionalProperties: false
+      required: [posto_id, tipo, tipo_rotulo, criada_em]
+      properties:
+        posto_id: { type: string }
+        tipo: { $ref: "#/components/schemas/TipoAlerta" }
+        tipo_rotulo: { type: string }
+        criada_em: { type: string, format: date-time }
+    ListaAssinaturasAlerta:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, limite_assinaturas, itens]
+      properties:
+        aparelho_id: { type: string }
+        limite_assinaturas: { type: integer, minimum: 1 }
+        itens:
+          type: array
+          items: { $ref: "#/components/schemas/AssinaturaAlerta" }
+    Alerta:
+      type: object
+      additionalProperties: false
+      required: [alerta_id, posto_id, tipo, tipo_rotulo, titulo, o_que_disparou, cobertura, o_que_fazer, data_referencia, fonte, fonte_rotulo, criado_em]
+      properties:
+        alerta_id: { type: integer }
+        posto_id: { type: string }
+        tipo: { $ref: "#/components/schemas/TipoAlerta" }
+        tipo_rotulo: { type: string }
+        titulo: { type: string }
+        o_que_disparou: { type: string, description: "o que a fonte publicou, com fonte e data" }
+        cobertura: { type: string, description: "o alcance da fonte — o que ela cobre e o que não cobre" }
+        o_que_fazer: { type: string, description: "abrir a ficha e ler; nunca uma conclusão sobre o posto" }
+        data_referencia: { type: string, format: date, description: "data do fato (coleta, início da semana ou publicação da relação)" }
+        fonte: { type: string }
+        fonte_rotulo: { type: string }
+        criado_em: { type: string, format: date-time }
+    PaginaAlertas:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, limite, itens, proximo_cursor]
+      properties:
+        aparelho_id: { type: string }
+        limite: { type: integer, minimum: 1, maximum: 100 }
+        itens:
+          type: array
+          items: { $ref: "#/components/schemas/Alerta" }
+        proximo_cursor: { type: [string, "null"] }
 
     NovaAssinatura:
       type: object

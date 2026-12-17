@@ -25,3 +25,13 @@ Contrato dos eventos — fixado antes do transporte ([ADR-006](../../arquitetura
 | CasoAberto / CasoRefutado / CasoPublicado | investigacao | `(caso_id, transicao)` | por caso | [caso-transicoes.md](caso-transicoes.md) |
 | AtoNormativoPublicado | normativo | `(orgao, ato_id, versao)` | por órgão | [ato-normativo-publicado.md](ato-normativo-publicado.md) |
 | SnapshotPublicado | entrega | `(versao_snapshot)` | global | [snapshot-publicado.md](snapshot-publicado.md) |
+
+## Consumidor sem transporte: alertas do app (APP-31)
+
+Enquanto o transporte não existe (fase 1, batch-first), o serviço de alertas do
+app no núcleo lê os **fatos bitemporais** que a base soube desde a última
+passada e aplica a MESMA chave de idempotência dos eventos `ColetaPMQCRegistrada`
+(`(posto_id, amostra_id)`) e `PrecoSemanalRegistrado` (agrupada por
+`(posto_id, semana)`: um aviso por semana). Mudança cadastral F01 ainda não tem
+evento neste catálogo; o alerta usa `(posto_id, referência da publicação F01)`.
+Quando o transporte existir, troca a leitura (fato → evento) e a chave fica.
