@@ -352,12 +352,15 @@ paths:
         `as_of`, ou `null`) e, em `cargas[]`, as duas datas de cada fonte
         rotuladas separadamente: quando a plataforma leu (`coletado_em`) e a
         que período o dado se refere (`referencia_inicio`/`referencia_fim`).
+        O bloco `declarado` traz, separado e rotulado, o que o próprio posto
+        informou e a publicação governada aprovou; é `null` com `as_of` e
+        quando não há nada vigente.
       parameters:
         - $ref: "#/components/parameters/PostoId"
         - $ref: "#/components/parameters/AsOf"
       responses:
         "200":
-          description: Ficha as-of; visão pública contém apenas fatos com fonte.
+          description: Ficha as-of; os fatos oficiais trazem fonte, e o que o posto declarou vem só no bloco `declarado`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Posto" }
@@ -968,7 +971,7 @@ components:
     Posto:
       type: object
       additionalProperties: false
-      required: [posto_id, versao_snapshot, as_of, qualidade_combustivel, situacao_cadastral, localizacao]
+      required: [posto_id, versao_snapshot, as_of, qualidade_combustivel, situacao_cadastral, localizacao, declarado]
       properties:
         posto_id: { type: string }
         versao_snapshot: { type: string, description: 'versão as-of exibida — todo número é reproduzível. Até existir snapshot materializado, formato provisório `cargas/F01:n,F02:n,F03:n`, resolvível contra ingestao.carga' }
@@ -1000,6 +1003,8 @@ components:
           items: { $ref: "#/components/schemas/Fato" }
         qualidade_combustivel:
           $ref: "#/components/schemas/QualidadeCombustivel"
+        declarado:
+          $ref: "#/components/schemas/Declarado"
         contraditorio:
           type: array
           description: Manifestações do posto sobre fatos exibidos.
@@ -1010,6 +1015,148 @@ components:
               fato_ref: { type: string }
               manifestacao: { type: string }
               data: { type: string, format: date }
+
+    Declarado:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [natureza, rotulo, aviso, versao, publicado_em, horario, servicos, pagamento, precos, promocoes]
+      description: >
+        O que o PRÓPRIO POSTO informou e a publicação governada da plataforma
+        de gestão aprovou (APP-20, gate G4). Não é dado oficial: fica neste
+        bloco, rotulado pela origem, e nenhum campo daqui é fundido com os
+        campos oficiais da ficha — em particular, `precos[]` NUNCA substitui
+        nem compõe o preço da ANP; divergência entre os dois se exibe lado a
+        lado, sem juízo. Declarado não altera busca, filtros, ordenação nem
+        mapa (`listarPostos`, `listarPostosMapa` não o consultam).
+
+
+        Só entra publicação vigente: aprovada por uma segunda pessoa do
+        estabelecimento, aprovada pela checagem automática de linguagem e não
+        suspensa; itens fora da vigência somem a cada leitura. Suspensão
+        retira o item na próxima resposta depois que a projeção é atualizada
+        (alvo operacional: 60 s). Nenhum identificador interno (autor,
+        revisor, organização, unidade, publicação) atravessa a borda.
+
+
+        `null` quando: o posto não tem nada publicado; a ficha foi pedida com
+        `as_of` (o declarado não é bitemporal — reconstrução histórica não o
+        inclui); a leitura do declarado está desligada no ambiente ou
+        indisponível no momento. A indisponibilidade nunca derruba a ficha e
+        nunca serve declaração antiga como atual. Cliente offline deve exibir
+        a data da cópia que guardou (`publicado_em`).
+      properties:
+        natureza:
+          type: string
+          enum: [declarado_pelo_estabelecimento]
+        rotulo:
+          type: string
+          description: rótulo de origem pronto para exibição (hoje "Informado pelo posto"); exibir sempre junto do bloco
+        aviso:
+          type: string
+          description: frase pronta explicando a natureza do bloco, revisada contra o léxico bloqueado
+        versao:
+          type: string
+          description: >
+            Identificador OPACO do conjunto exibido; muda quando qualquer item
+            entra, sai ou muda. Só serve para comparar igualdade (cache
+            offline) — não é ordenável nem decodificável.
+        publicado_em:
+          type: string
+          format: date-time
+          description: instante da publicação mais recente entre os itens exibidos
+        horario:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/HorarioDeclarado" }
+        servicos:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/ServicoDeclarado" }
+        pagamento:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/PagamentoDeclarado" }
+        precos:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/PrecoDeclarado" }
+        promocoes:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/PromocaoDeclarada" }
+
+    HorarioDeclarado:
+      type: object
+      additionalProperties: false
+      required: [dias, abre, fecha, excecoes, declarado_em]
+      properties:
+        dias:
+          type: array
+          minItems: 1
+          items: { type: string }
+          description: dias como o posto declarou (ex.  `seg`, `ter`)
+        abre: { type: string, pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" }
+        fecha: { type: string, pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" }
+        excecoes:
+          type: array
+          items: { type: string }
+          description: exceções em texto (ex. feriados), como o posto declarou
+        declarado_em:
+          type: string
+          format: date-time
+          description: quando o posto submeteu esta declaração para revisão
+
+    ServicoDeclarado:
+      type: object
+      additionalProperties: false
+      required: [nome, descricao, declarado_em]
+      properties:
+        nome: { type: string }
+        descricao: { type: [string, "null"] }
+        declarado_em: { type: string, format: date-time }
+
+    PagamentoDeclarado:
+      type: object
+      additionalProperties: false
+      required: [forma, rotulo, declarado_em]
+      properties:
+        forma:
+          type: string
+          enum: [dinheiro, pix, cartao_debito, cartao_credito, cartao_frota, vale_combustivel]
+          description: catálogo fechado; valor novo só entra por mudança deste contrato
+        rotulo: { type: string, description: "nome legível da forma de pagamento" }
+        declarado_em: { type: string, format: date-time }
+
+    PrecoDeclarado:
+      type: object
+      additionalProperties: false
+      required: [produto, valor, unidade, forma_pagamento, inicio, fim, declarado_em]
+      description: >
+        Preço INFORMADO PELO POSTO. Não é observação da ANP e não tem relação
+        com `PrecoSemanal`; `produto` é o texto do posto, não o produto
+        canônico da fonte oficial.
+      properties:
+        produto: { type: string }
+        valor: { type: number, exclusiveMinimum: 0 }
+        unidade: { type: string, description: "unidade como o posto declarou (ex. `R$/litro`)" }
+        forma_pagamento: { type: [string, "null"], description: "forma de pagamento à qual o preço se aplica, quando declarada" }
+        inicio: { type: string, description: "início da validade, `AAAA-MM-DD` ou instante RFC 3339 com fuso" }
+        fim: { type: [string, "null"], description: "fim da validade, mesmo formato de `inicio`; `null` sem fim declarado" }
+        declarado_em: { type: string, format: date-time }
+
+    PromocaoDeclarada:
+      type: object
+      additionalProperties: false
+      required: [titulo, texto, condicoes, valido_ate, publicidade, rotulo, declarado_em]
+      description: Conteúdo promocional do posto. É publicidade e deve ser exibido como tal.
+      properties:
+        titulo: { type: string }
+        texto: { type: string }
+        condicoes: { type: [string, "null"] }
+        valido_ate: { type: [string, "null"], format: date, description: "último dia de validade (inclusive), no fuso de Brasília" }
+        publicidade: { type: boolean, const: true }
+        rotulo: { type: string, description: "rótulo pronto para exibição (hoje \"Publicidade\")" }
+        declarado_em: { type: string, format: date-time }
 
     ProdutoRotulo:
       type: string
