@@ -1,6 +1,6 @@
 # Status canônico do projeto
 
-**Atualizado em:** 2026-10-20
+**Atualizado em:** 2026-12-17
 
 **Escopo:** Plataforma de Inteligência de Combustíveis (PIC)
 
@@ -147,6 +147,15 @@ disclosure e repetem sua data e fonte. Respostas legadas sem o campo estruturado
 continuam em fallback neutro. Demais fatos só entram por allowlist e contrato
 público: F04 e IPEM ainda não têm contrato aprovado para a ficha, e F06
 permanece bloqueada pelo gate de privacidade.
+
+Em 2026-12-17, o dono do produto decidiu retirar os atendimentos F06
+(Senacon/Sindec) da ficha pública até o gate de privacidade da F06 ser
+decidido: `getPosto` publicava até 12 itens `atendimento` por posto em
+`fatos_recentes`, em conflito com a regra de nenhuma contagem F06 por posto em
+JSON público. O núcleo deixou de consultar a tabela de atendimentos na ficha e
+de listar o frescor F06 em `cargas[]` da ficha; o contrato registra o tipo como
+não servido. Estado: **implementado e validado tecnicamente em branch**, sem
+evidência de merge ou produção nesta data. Ingestão e dados F06 não mudam.
 
 O PR #75 do núcleo adaptou a F02 para as entregas mensais ZIP, preservando ZIP e
 CSV derivado com hashes e proveniência, limites de segurança, quarentena,

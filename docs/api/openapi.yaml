@@ -359,6 +359,17 @@ paths:
         O bloco `declarado` traz, separado e rotulado, o que o próprio posto
         informou e a publicação governada aprovou; é `null` com `as_of` e
         quando não há nada vigente.
+
+
+        **F06 fora da ficha (decisão de 2026-12-17).** Enquanto o gate de
+        privacidade da F06 (Senacon/Sindec) estiver aberto, a ficha não serve
+        nenhuma informação F06 por posto: nenhum item `atendimento` em
+        `fatos_recentes`, nenhuma contagem e nenhuma entrada F06 em `cargas[]`.
+        Uma lista de atendimentos por posto, mesmo limitada, equivale à
+        contagem por posto que o gate proíbe. O frescor global da fonte segue
+        em `/saude`, que não é por posto. `versao_snapshot` continua
+        identificando a leitura global, a mesma das coleções. Ausência de
+        atendimento na ficha não é atestado sobre o posto.
       parameters:
         - $ref: "#/components/parameters/PostoId"
         - $ref: "#/components/parameters/AsOf"
@@ -483,8 +494,9 @@ paths:
 
 
         **Fora do histórico público.** `atendimento` (F06, Procon/Sindec) não é
-        servido aqui enquanto o gate de privacidade estiver aberto: a lista
-        completa por posto equivaleria à contagem por posto que o gate proíbe.
+        servido aqui — nem na ficha, desde 2026-12-17 — enquanto o gate de
+        privacidade estiver aberto: a lista por posto equivaleria à contagem
+        por posto que o gate proíbe.
         `autuacao` e `aferição` não têm contrato público aprovado. Ausência de
         item de um tipo significa ausência de registro no recorte, nunca
         atestado.
@@ -1233,7 +1245,10 @@ components:
         cargas:
           type: array
           description: >
-            Frescor por fonte no momento da resposta. Cada item separa DUAS
+            Frescor por fonte no momento da resposta, só das fontes que a ficha
+            serve: F06 não aparece enquanto o gate de privacidade estiver aberto
+            (decisão de 2026-12-17; o frescor global dela fica em `/saude`).
+            Cada item separa DUAS
             perguntas: `coletado_em` é quando a PLATAFORMA leu a fonte;
             `referencia_inicio`/`referencia_fim` dizem a que período o DADO se
             refere, e `publicado_em` é a data que a própria fonte declara. Não
@@ -1247,6 +1262,11 @@ components:
         selo_transparencia: { type: boolean, description: fase Entrega — ausente na API mínima }
         fatos_recentes:
           type: array
+          description: >
+            Recorte limitado por tipo dos fatos oficiais do posto. Hoje são
+            servidos `cadastro`, `pmqc` e `preco`; `atendimento` (F06) não é
+            servido enquanto o gate de privacidade da F06 estiver aberto
+            (decisão de 2026-12-17). Ignore tipo desconhecido.
           items: { $ref: "#/components/schemas/Fato" }
         qualidade_combustivel:
           $ref: "#/components/schemas/QualidadeCombustivel"
@@ -1716,7 +1736,16 @@ components:
       additionalProperties: false
       required: [tipo, data_validade, fonte, localizador]
       properties:
-        tipo: { type: string, enum: [pmqc, autuacao, aferição, cadastro, preco, atendimento] }
+        tipo:
+          type: string
+          enum: [pmqc, autuacao, aferição, cadastro, preco, atendimento]
+          description: >
+            Vocabulário estável do contrato, não lista do que é servido hoje.
+            `autuacao` e `aferição` não têm contrato público aprovado e não
+            são servidos; `atendimento` (F06) deixou de ser servido em
+            2026-12-17 e só volta quando o gate de privacidade da F06 for
+            decidido. O valor fica no enum para não quebrar cliente gerado a
+            partir do contrato.
         data_validade: { type: string, format: date }
         descricao: { type: string, description: "factual, datada — política de linguagem aplicada na origem" }
         fonte: { type: string }

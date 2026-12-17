@@ -316,7 +316,7 @@ ser tratado como cobertura incompleta, não como ausência na fonte.
 | GEO-ANP/GEO-01 | Posição oficial ou inferida, com origem | Mapa/localização | Já existe parcialmente |
 | F04 — atos ANP | Processo, ato, situação e datas, se a granularidade pública permitir | Linha do tempo oficial | Sem contrato público aprovado; não exibir |
 | Inmetro/IPEM | Resultado público de aferição, erro e situação, quando publicável | Metrologia | Sem contrato público e dependente de classificação/convênio; não exibir |
-| F06 — Procon/Sindec | Cobertura geral; contagem por posto somente após limiar/supressão aprovados | Contexto público | **NO-GO para contagem por posto** até gate de privacidade |
+| F06 — Procon/Sindec | Cobertura geral; contagem por posto somente após limiar/supressão aprovados | Contexto público | **NO-GO para contagem por posto** até gate de privacidade; retirada da ficha decidida em 2026-12-17 |
 | Receita/CNPJ | Situação cadastral da PJ pertinente ao estabelecimento | Cadastro/contexto | Sem pessoa física ou QSA público na ficha |
 
 ## Dependências de implementação
@@ -397,6 +397,19 @@ não houver contrato e decisão de publicação; F06 continua bloqueada pelo gat
 de privacidade. O fallback legado aceita respostas anteriores sem quebrar a
 página, mas não promove campos desconhecidos nem fabrica a semântica do estado
 estruturado.
+
+**Decisão de 2026-12-17 — F06 retirada da ficha.** Até então, `getPosto`
+publicava até 12 atendimentos Sindec por posto em `fatos_recentes` (tipo
+`atendimento`), o que contrariava o critério acima: uma lista por posto, mesmo
+limitada, é uma contagem por posto. O dono do produto decidiu retirá-los da
+ficha até o gate de privacidade da F06 ser decidido. Critério: **nenhuma
+informação F06 por posto** na borda pública — nem item, nem contagem, nem a
+entrada F06 em `cargas[]` da ficha. O frescor global da fonte continua em
+`/saude`, que não é por posto. A ingestão F06 e os dados no banco não mudam.
+O contrato mantém `atendimento` no vocabulário de `Fato.tipo` (como
+`autuacao` e `aferição`), declarado como não servido, para não quebrar cliente
+gerado a partir do contrato. A mudança está implementada e validada no núcleo
+em branch; **não está comprovada em produção** nesta data.
 
 “Cobertura” é específica por dimensão: em preço regional, número de postos
 distintos no mesmo produto/semana/território; em PMQC, número de agrupamentos
