@@ -9,7 +9,7 @@ Uma amostra do PMQC virou fato bitemporal ligado a um posto reconciliado.
 | `type` | `br.combustiveis.qualidade.coleta.pmqc.registrada.v1` |
 | Chave de idempotência | `(posto_id, amostra_id)` |
 | Garantia de ordem | por posto |
-| Consumidores v1 | Sentinela · Serviço de risco |
+| Consumidores v1 | Sentinela · Serviço de risco · Alertas do app (APP-31) |
 
 ## Payload (`data`)
 

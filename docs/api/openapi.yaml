@@ -14,9 +14,9 @@ info:
     ## `x-estado` — o que está NO AR, e o que está no papel
 
     Este documento descreve o contrato ALVO. Nem toda operação declarada aqui
-    é servida hoje: das treze operações, **seis respondem e sete devolvem
-    404**. Um consumidor que trate o documento inteiro como disponível erra na
-    maioria das chamadas. Por isso **toda operação carrega `x-estado`**, e é
+    é servida hoje: das vinte e cinco operações, **dezenove respondem e seis
+    devolvem 404**. Um consumidor que trate o documento inteiro como disponível erra
+    nas chamadas que estão só no papel. Por isso **toda operação carrega `x-estado`**, e é
     ele — não a presença no documento — que diz se dá para chamar:
 
     | `x-estado` | Significado | Servida hoje? |
@@ -48,6 +48,18 @@ info:
     declaram `security: []` e não pedem credencial nenhuma. Os esquemas `oidc`
     e `apiKey` continuam declarados porque são o desenho das operações
     `restricted` e `planned` — não existem em produção ainda.
+
+    ## Rótulos de apresentação (APP-06)
+
+    Todo objeto público que traz `produto` traz também `produto_rotulo`, e todo
+    objeto que traz o código `fonte` traz também `fonte_rotulo`. O rótulo
+    viaja AO LADO do valor original, que continua sendo o texto da fonte (é ele
+    que filtros, cursores e auditoria usam). A tabela de equivalências é única,
+    versionada no backend (`pic.api.apresentacao`, versão `2026-12-18`) e
+    substitui as tabelas que portal e aplicativo mantinham por conta própria.
+    **Sem equivalência conhecida, o rótulo é o próprio texto da fonte**, sem
+    alteração — nunca um rótulo inventado. Rótulo nomeia produto e fonte; não
+    qualifica posto.
   contact:
     name: Documentação
     url: https://github.com/joaopaulomirandamatias/plataforma-inteligencia-combustiveis-docs
@@ -81,6 +93,20 @@ tags:
     description: >
       Série de observações de preço (posto × produto × semana). Agregado de
       preço não vive aqui — vive na ficha, em `getContextoRegional`.
+  - name: alertas
+    description: >
+      Alertas de publicação nova para o app (APP-31), sem conta de pessoa:
+      aparelho anônimo, assinatura por posto e tipo, e central de alertas.
+  - name: guia
+    description: >
+      Guia do consumidor (APP-10): conteúdo versionado em que cada item traz
+      as próprias referências oficiais. Só sai item aprovado pela revisão
+      jurídica; enquanto não houver nenhum, a coleção vem vazia com aviso.
+  - name: veiculos
+    description: >
+      Modelos de veículo da tabela PBE Veicular do Inmetro (F12, candidata),
+      para o cálculo etanol × gasolina (APP-11). Desligado até a liberação
+      jurídica da licença: sem ela, `503 pbe_aguardando_liberacao`.
   - name: webhooks
     description: Assinaturas de notificações para integrações autorizadas.
   - name: datasets
@@ -96,12 +122,18 @@ paths:
       operationId: getSaude
       x-estado: implemented
       security: []
+      description: >
+        Fonte cuja publicação aguarda liberação (hoje a F12, tabela PBE
+        Veicular, APP-11) fica fora de `cargas`, `execucoes` e
+        `versao_snapshot` — aqui e em toda rota que publica `versao_snapshot`
+        — enquanto a liberação não for dada.
       responses:
         "200":
           description: Serviço saudável e estado de frescor das fontes.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Saude" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos:
     get:
@@ -120,7 +152,7 @@ paths:
             Nome do município como publicado pela fonte. NÃO é código IBGE — a
             PIC não tem código IBGE em nenhuma fonte, e este filtro nunca o
             aceitou. A entrada é normalizada (caixa alta, sem acento).
-          schema: { type: string }
+          schema: { type: string, maxLength: 100 }
         - name: q
           in: query
           description: >
@@ -128,22 +160,101 @@ paths:
             se sobram só separadores de CNPJ é CNPJ, qualquer letra torna textual.
             Termo com menos de 3 caracteres é RECUSADO (422 `busca_curta`) — `%a%`
             varreria a tabela para devolver ruído que o usuário leria como resposta.
-          schema: { type: string, minLength: 3 }
+          schema: { type: string, minLength: 3, maxLength: 100 }
+        - name: bandeira
+          in: query
+          description: >
+            Bandeira como publicada no cadastro F01 (ex.: `VIBRA`,
+            `BANDEIRA BRANCA`). Igualdade exata, com collation `C`, sobre a
+            grafia normalizada da entrada (caixa alta, sem acento); o valor
+            aplicado volta em `filtros.bandeira`.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: produto
+          in: query
+          description: >
+            Só postos com ao menos um fato público daquele produto conhecido no
+            `as_of`: preço publicado (F03/SLP, com `valor_venda` não nulo) OU
+            amostra PMQC vinculada (F02). Igualdade exata sobre o TEXTO da
+            fonte, normalizado (caixa alta, sem acento). As duas fontes NÃO
+            usam o mesmo vocabulário (ex.: `GASOLINA COMUM` no SLP,
+            `GASOLINA C COMUM` no PMQC): o filtro casa com qualquer uma delas e
+            não traduz uma na outra. O valor aplicado volta em `filtros.produto`.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: com_resultado_qualidade
+          in: query
+          description: >
+            `true`: só postos com ao menos uma amostra PMQC vinculada ao
+            `posto_id` e conhecida no `as_of`, qualquer que seja o resultado.
+            `false`: só postos SEM amostra PMQC vinculada. Omitido: sem recorte.
+            O filtro fala de EXISTÊNCIA de dado público, nunca do resultado do
+            ensaio — não há filtro nem ordenação por resultado.
+          schema: { type: boolean }
+        - name: com_preco_ultima_pesquisa
+          in: query
+          description: >
+            `true`: só postos com preço publicado (`valor_venda` não nulo, de
+            qualquer produto) na pesquisa de preços mais recente conhecida no
+            `as_of` — a semana ANP mais recente em que a base tem algum preço
+            publicado. `false`: só postos SEM preço nessa semana. Omitido: sem
+            recorte. Não há filtro nem ordenação por valor de preço.
+          schema: { type: boolean }
+        - name: com_posicao_anp
+          in: query
+          description: >
+            `true`: só postos com posição publicada pela ANP (evidência
+            geográfica `GEO-ANP`) vigente no `as_of` e ligada ao cadastro F01
+            vigente. `false`: só postos sem essa evidência (podem ter ou não
+            geocodificação `GEO-01`). Omitido: sem recorte.
+          schema: { type: boolean }
+        - name: ordem
+          in: query
+          description: >
+            Ordenação da coleção. `posto_id` (padrão, comportamento anterior):
+            identificador canônico em ordem de byte. `nome`: razão social em
+            ordem de byte (collation `C`: maiúsculas antes de minúsculas, sem
+            regra linguística), com desempate por `posto_id` na mesma collation.
+            Não existe ordenação por preço nem por resultado de ensaio, de
+            propósito: com cobertura parcial das fontes, uma lista assim seria
+            lida como ranking de postos (ADR-005). O cursor é amarrado à
+            ordenação que o emitiu: cursor de uma ordenação usado em outra é
+            400 `cursor_invalido`.
+          schema: { type: string, enum: [posto_id, nome], default: posto_id }
         - $ref: "#/components/parameters/AsOf"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+      description: >
+        Coleção paginada por cursor keyset; `offset` não existe neste contrato.
+        Todos os filtros se combinam por E. Os filtros `com_*` falam de
+        EXISTÊNCIA de dado público vinculado ao `posto_id`, nunca do conteúdo
+        do dado: a coleção não ordena nem recorta por preço ou por resultado de
+        ensaio (ADR-005).
+
+
+        **Parâmetro desconhecido é recusado.** Qualquer parâmetro de consulta
+        fora da lista desta operação é 422 `parametro_desconhecido` — inclusive
+        `offset`. Ignorar em silêncio devolveria a coleção sem o recorte que o
+        cliente acredita ter pedido. Valor inválido em parâmetro conhecido
+        (booleano que não é booleano, `ordem` fora do enum, `limit` fora da
+        faixa, texto acima do `maxLength`, caractere NUL) é 422
+        `parametro_invalido`. O `detail` do 422 não repete o valor recebido, e
+        o de `parametro_desconhecido` lista no máximo 5 nomes, cada um cortado
+        em 40 caracteres.
       responses:
         "200":
           description: >
             Ordenação estável com COLLATE "C" — cursor keyset independente da
             collation do ambiente (armadilha 8). O campo `busca` ecoa o termo
-            aplicado: é o contrato antifalha-silenciosa — cliente que não vê o
-            eco sabe que a busca por nome não foi aplicada, em vez de exibir a
-            lista inteira como se fosse resultado.
+            aplicado e `filtros` ecoa o recorte efetivamente aplicado, já
+            normalizado; `ordem` ecoa a ordenação usada. É o contrato
+            antifalha-silenciosa — cliente que não vê o eco sabe que o recorte
+            não foi aplicado, em vez de exibir a lista inteira como se fosse
+            resultado.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaginaPostos" }
+        "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/mapa:
     get:
@@ -174,6 +285,28 @@ paths:
         é erro 422. O limite é duro e conta POSTOS; `truncado=true` manda o
         cliente reduzir o viewport/raio em vez de tentar paginar o universo
         inteiro de pontos.
+
+
+        **Ordem dos itens e critério de corte.** No modo `raio`, `itens` vem em
+        ordem CRESCENTE de `distancia_m`; postos à mesma distância são
+        desempatados por `posto_id` em ordem de byte (collation `C`), o que
+        torna a ordem total e igual entre execuções e ambientes. A distância de
+        um posto é a do ponto ESCOLHIDO para ele pela regra acima — a escolha
+        acontece antes da ordenação, e a distância nunca participa dela. O
+        corte do `limit` é aplicado SOBRE essa ordem: com `truncado=true`, os
+        itens devolvidos são os `limite` postos mais próximos do centro, e os
+        que ficam de fora são exatamente os que viriam depois — distância
+        maior ou, em empate exato com o último devolvido, `posto_id`
+        posterior. No modo `bbox`, a ordem é por `posto_id` (collation `C`) e o
+        corte segue essa ordem: os itens omitidos NÃO têm relação com a
+        posição no viewport, e por isso `truncado=true` ali pede um viewport
+        menor, não uma leitura de "o que ficou de fora".
+
+
+        Cada item carrega também `endereco` (F01) e as datas do dado público
+        mais recente de cada dimensão (`ultima_coleta_pmqc`,
+        `ultima_pesquisa_preco`), com a mesma semântica de `PostoResumo`. Os
+        filtros da coleção (`listarPostos`) não se aplicam ao mapa.
       parameters:
         - name: min_lat
           in: query
@@ -199,11 +332,11 @@ paths:
         - name: provedor
           in: query
           description: Filtro opcional da evidência geográfica; não define canonicidade.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: versao_provedor
           in: query
           description: Filtro opcional da versão do provedor; exige `provedor`.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - $ref: "#/components/parameters/AsOf"
         - name: limit
           in: query
@@ -213,11 +346,14 @@ paths:
           description: >
             Um ponto por posto dentro do filtro solicitado; `posto_id` não se
             repete na lista. `distancia_m` é preenchida no modo raio e nula no
-            modo bbox.
+            modo bbox. Modo raio: ordem crescente de `distancia_m`, desempate por
+            `posto_id` (collation `C`); com `truncado=true`, os itens são os
+            `limite` postos mais próximos. Modo bbox: ordem por `posto_id`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MapaPostos" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}:
     get:
@@ -228,16 +364,38 @@ paths:
       x-schema-promocao:
         qualidade_combustivel: production
       security: []
+      description: >
+        Ficha as-of do posto. Além do cadastro e dos fatos recentes, traz
+        `situacao_cadastral` (como a F01 permite afirmar), `localizacao` (a
+        mesma evidência que `listarPostosMapa` escolheria para o posto e o
+        `as_of`, ou `null`) e, em `cargas[]`, as duas datas de cada fonte
+        rotuladas separadamente: quando a plataforma leu (`coletado_em`) e a
+        que período o dado se refere (`referencia_inicio`/`referencia_fim`).
+        O bloco `declarado` traz, separado e rotulado, o que o próprio posto
+        informou e a publicação governada aprovou; é `null` com `as_of` e
+        quando não há nada vigente.
+
+
+        **F06 fora da ficha (decisão de 2026-12-17).** Enquanto o gate de
+        privacidade da F06 (Senacon/Sindec) estiver aberto, a ficha não serve
+        nenhuma informação F06 por posto: nenhum item `atendimento` em
+        `fatos_recentes`, nenhuma contagem e nenhuma entrada F06 em `cargas[]`.
+        Uma lista de atendimentos por posto, mesmo limitada, equivale à
+        contagem por posto que o gate proíbe. O frescor global da fonte segue
+        em `/saude`, que não é por posto. `versao_snapshot` continua
+        identificando a leitura global, a mesma das coleções. Ausência de
+        atendimento na ficha não é atestado sobre o posto.
       parameters:
         - $ref: "#/components/parameters/PostoId"
         - $ref: "#/components/parameters/AsOf"
       responses:
         "200":
-          description: Ficha as-of; visão pública contém apenas fatos com fonte.
+          description: Ficha as-of; os fatos oficiais trazem fonte, e o que o posto declarou vem só no bloco `declarado`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Posto" }
         "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/contexto-regional:
     get:
@@ -286,35 +444,84 @@ paths:
                 as_of: "2026-08-02T00:00:00Z"
                 itens:
                   - produto: "GASOLINA COMUM"
+                    produto_rotulo: "Gasolina comum"
                     preco_posto: 6.199
                     unidade: "R$ / litro"
                     semana_inicio: "2026-07-26"
                     semana_fim: "2026-08-02"
                     fonte: "F03"
+                    fonte_rotulo: "ANP · SLP (preços)"
                     localizador: "precos.csv@sha256:abcd…:42"
                     medias:
                       - escopo: "municipio"
                         nome: "MACAPA"
                         uf: "AP"
                         media: 6.2733
-                        amostras: 12
+                        amostras: 3
+                        cobertura_suficiente: false
                       - escopo: "uf"
                         nome: "AP"
                         uf: "AP"
                         media: 6.4015
                         amostras: 57
+                        cobertura_suficiente: true
         "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/historico:
     get:
       tags: [postos]
-      summary: Linha do tempo consolidada de fatos
+      summary: Linha do tempo de fatos do posto, com campos tipados
       operationId: getHistorico
-      x-estado: planned
-      x-estado-motivo: >
-        Sem implementação. A ficha do posto (`getPosto`) já devolve
-        `fatos_recentes` com fonte e localizador, limitados por tipo; a
-        linha do tempo paginada e completa é card próprio.
+      x-estado: implemented
+      security: []
+      description: >
+        Linha do tempo paginada dos fatos públicos do posto, um objeto por
+        fato, com campos ESTRUTURADOS conforme o `tipo` — o consumidor não
+        precisa extrair valores de frase nenhuma. Todo item traz `tipo`,
+        `data_validade`, `fonte` e `localizador`; o resto depende do tipo
+        (discriminador `tipo`):
+
+
+        - `cadastro` (F01): versão do cadastro de revendedor — `razao_social`,
+          `cnpj`, `bandeira`, `endereco`, `municipio`, `uf`. `data_validade` é
+          o início da validade da versão, que é a data da COLETA (armadilha 7:
+          a ANP não declara data de publicação). Cada versão é um retrato
+          completo; o consumidor compara versões vizinhas para ver o que mudou.
+
+        - `pmqc` (F02): um ENSAIO de amostra — `data_coleta`, `produto`,
+          `grupo_produto`, `ensaio`, `resultado`, `unidade`, `conforme`
+          (triestado) e `classificacao`. Resultado não conforme é fato sobre o
+          ensaio, não juízo sobre o posto.
+
+        - `preco` (F03): observação semanal — `produto`, `valor_venda`
+          (nominal, `null` quando a fonte não publicou preço; nunca zero),
+          `unidade`, `semana_inicio`, `semana_fim`.
+
+
+        **Os mesmos fatos da ficha.** Para o mesmo `as_of`, cada item de
+        `fatos_recentes` da ficha (`getPosto`) dos tipos acima aparece aqui;
+        a ficha é um recorte limitado por tipo, o histórico é a sequência
+        completa. Seleção bitemporal idêntica à da ficha: versão conhecida no
+        `as_of` (`transacao @> as_of`) e validade iniciada até o `as_of`.
+        Existência do posto é a mesma pergunta da ficha: sem cadastro vigente
+        no `as_of`, `404 posto_nao_encontrado`.
+
+
+        **Fora do histórico público.** `atendimento` (F06, Procon/Sindec) não é
+        servido aqui — nem na ficha, desde 2026-12-17 — enquanto o gate de
+        privacidade estiver aberto: a lista por posto equivaleria à contagem
+        por posto que o gate proíbe.
+        `autuacao` e `aferição` não têm contrato público aprovado. Ausência de
+        item de um tipo significa ausência de registro no recorte, nunca
+        atestado.
+
+
+        Ordenação decrescente por início da validade, com desempate técnico
+        determinístico no servidor (collation `C`). Cursor keyset opaco, como
+        nas demais coleções; cursor de outra coleção é `400 cursor_invalido`.
+        Repita o mesmo `as_of` ao seguir o cursor — sem ele, cada página é
+        lida no instante da própria requisição.
       parameters:
         - $ref: "#/components/parameters/PostoId"
         - $ref: "#/components/parameters/AsOf"
@@ -322,10 +529,52 @@ paths:
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
-          description: Página de fatos datados com fonte e localizador.
+          description: Página de fatos datados, tipados, com fonte e localizador.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaginaHistorico" }
+              example:
+                posto_id: "posto-abc123"
+                as_of: "2026-08-02T00:00:00Z"
+                versao_snapshot: "cargas/F01:3,F02:2,F03:7"
+                limite: 50
+                proximo_cursor: null
+                itens:
+                  - tipo: "preco"
+                    data_validade: "2026-07-26"
+                    fonte: "F03"
+                    localizador: "precos.csv@sha256:abcd…:42"
+                    produto: "GASOLINA COMUM"
+                    valor_venda: 6.199
+                    unidade: "R$ / litro"
+                    semana_inicio: "2026-07-26"
+                    semana_fim: "2026-08-02"
+                  - tipo: "pmqc"
+                    data_validade: "2026-06-12"
+                    fonte: "F02"
+                    localizador: "pmqc.csv@sha256:ef01…:7"
+                    data_coleta: "2026-06-12"
+                    produto: "GASOLINA C COMUM"
+                    grupo_produto: "GASOLINA"
+                    ensaio: "Cor"
+                    resultado: "Amarela"
+                    unidade: null
+                    conforme: true
+                    classificacao: "conforme"
+                  - tipo: "cadastro"
+                    data_validade: "2026-01-01"
+                    fonte: "F01"
+                    localizador: "cadastro.csv@sha256:0123…:2"
+                    razao_social: "POSTO EXEMPLO LTDA"
+                    cnpj: "11222333000181"
+                    bandeira: "VIBRA"
+                    endereco: "RUA EXEMPLO, 1, CENTRO, MACAPA"
+                    municipio: "MACAPA"
+                    uf: "AP"
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/postos/{posto_id}/grupo:
     get:
@@ -387,6 +636,53 @@ paths:
               schema: { $ref: "#/components/schemas/PaginaRanking" }
         "403": { $ref: "#/components/responses/Problem" }
 
+  /v1/municipios:
+    get:
+      tags: [postos]
+      summary: Municípios com posto cadastrado numa UF
+      operationId: listarMunicipios
+      x-estado: implemented
+      security: []
+      description: >
+        Municípios que têm ao menos um posto com cadastro (F01) VIGENTE no
+        `as_of`, na UF pedida, com o nome na grafia em que a fonte o publica.
+        Serve para montar seletor de cidade: o `nome` devolvido funciona, sem
+        transformação, como filtro `municipio` em `listarPostos` (mesma fonte).
+        Em `getPrecos` o filtro compara com o texto da F03, que é outra
+        publicação da ANP; a grafia costuma coincidir, mas a rota não promete
+        que toda cidade daqui tenha preço lá.
+
+
+        Ordem alfabética por byte (collation `C`), independente do ambiente.
+        Sem contagem de postos por município, de propósito. Lista completa da
+        UF, sem paginação: o universo é limitado ao número de municípios da UF.
+        `uf` é obrigatória; sigla fora das 27 UFs é `422 uf_invalida`. UF sem
+        posto vigente no `as_of` devolve `itens: []` — ausência de registro no
+        recorte, não afirmação sobre o município.
+      parameters:
+        - name: uf
+          in: query
+          required: true
+          description: Sigla da UF (uma das 27); caixa indiferente, ecoada em maiúsculas.
+          schema: { type: string, minLength: 2, maxLength: 2 }
+        - $ref: "#/components/parameters/AsOf"
+      responses:
+        "200":
+          description: Municípios da UF com posto vigente no `as_of`, em ordem de byte.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListaMunicipios" }
+              example:
+                uf: "AP"
+                as_of: "2026-08-02T00:00:00Z"
+                itens:
+                  - nome: "MACAPA"
+                    uf: "AP"
+                  - nome: "SANTANA"
+                    uf: "AP"
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
   /v1/precos:
     get:
       tags: [precos]
@@ -438,13 +734,34 @@ paths:
         (semana, posto, produto), com ordenação total e `COLLATE "C"` —
         independente da collation do ambiente (armadilha 8). O `limit` tem
         limite DURO: pedir acima do teto é 422, nunca um corte silencioso.
+
+
+        **Série de um posto.** `posto_id` recorta as observações de UM posto
+        (chave canônica, ADR-003) e combina com `produto`, `semana_de` e
+        `semana_ate` — é o insumo do gráfico de semanas da ficha. Continua uma
+        linha por posto × produto × semana pesquisada: semana sem pesquisa NÃO
+        tem linha, e a lacuna é do cliente desenhar, nunca interpolar.
+        `posto_id` é filtro de coleção, não recurso: posto sem observação no
+        recorte — inclusive posto que não existe no `as_of` — devolve `200`
+        com `itens: []` e o filtro ecoado em `filtros.posto_id`. Para saber se
+        o posto existe no instante, pergunte a `getPosto`.
       parameters:
+        - name: posto_id
+          in: query
+          description: >
+            Identificador canônico do posto (ADR-003), comparado exatamente
+            como enviado — não passa pela normalização de grafia da ANP.
+            Formato: letras, dígitos, `-` e `_`, começando por letra ou
+            dígito, até 64 caracteres (o id emitido hoje é um uuid em texto).
+            Fora do formato é `422 parametro_invalido` — o filtro não chega à
+            base, então não há lista vazia ambígua.
+          schema: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
         - name: produto
           in: query
           description: >
             Texto do produto como a ANP publica (ex.: `GASOLINA COMUM`,
             `ETANOL`). Igualdade exata sobre a grafia normalizada.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: uf
           in: query
           schema: { type: string, minLength: 2, maxLength: 2 }
@@ -453,7 +770,7 @@ paths:
           description: >
             Nome do município como a ANP publica (ex.: `MACAPA`). NÃO é código
             IBGE — a PIC não tem código IBGE em nenhuma fonte.
-          schema: { type: string, minLength: 1 }
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: semana
           in: query
           description: "Domingo de início da semana ANP (`AAAA-MM-DD`)."
@@ -481,6 +798,7 @@ paths:
                 itens:
                   - posto_id: "posto-abc123"
                     produto: "GASOLINA COMUM"
+                    produto_rotulo: "Gasolina comum"
                     valor_venda: 6.199
                     unidade: "R$ / litro"
                     bandeira: "VIBRA"
@@ -490,9 +808,11 @@ paths:
                     semana_inicio: "2026-07-26"
                     semana_fim: "2026-08-02"
                     fonte: "F03"
+                    fonte_rotulo: "ANP · SLP (preços)"
                     localizador: "precos.csv@sha256:abcd…:42"
                   - posto_id: "posto-abc123"
                     produto: "ETANOL"
+                    produto_rotulo: "Etanol"
                     valor_venda: null
                     unidade: "R$ / litro"
                     bandeira: "VIBRA"
@@ -502,12 +822,14 @@ paths:
                     semana_inicio: "2026-07-26"
                     semana_fim: "2026-08-02"
                     fonte: "F03"
+                    fonte_rotulo: "ANP · SLP (preços)"
                     localizador: "precos.csv@sha256:abcd…:43"
                 proximo_cursor: "MjAyNi0wNy0yNh9wb3N0by1hYmMxMjMfRVRBTk9M"
                 as_of: "2026-08-02T00:00:00Z"
                 versao_snapshot: "cargas/F01:9,F02:2,F03:3"
                 limite: 50
                 filtros:
+                  posto_id: null
                   produto: null
                   uf: "AP"
                   municipio: "MACAPA"
@@ -516,6 +838,438 @@ paths:
                   semana_ate: null
         "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos:
+    post:
+      tags: [alertas]
+      summary: Registrar aparelho para alertas (sem conta)
+      operationId: registrarAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        Registra um aparelho do app, opcionalmente com o token de push do
+        Expo. O SERVIDOR gera o `aparelho_id` e o `segredo` (CSPRNG, 256 bits
+        cada; 43 caracteres base64url); o cliente não escolhe identificador.
+        Não há conta, e-mail, telefone, nome, CPF nem localização: o corpo
+        recusa qualquer campo além de `token_push` (`422`). O `segredo` é
+        exibido **uma única vez** — o servidor guarda só o hash. Toda operação
+        seguinte sobre o aparelho exige o segredo em `X-Aparelho-Segredo`. O
+        token de push é único entre aparelhos: registrar com um token que
+        outro aparelho usa tira o token do outro (que segue com a central,
+        sem push). Corpo acima de 1024 bytes, com ou sem Content-Length,
+        responde `413 corpo_grande_demais`. Acima do teto global de aparelhos
+        novos por hora, `429 limite_de_registros`. Com o serviço desligado no
+        ambiente, `503 alertas_desligados`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NovoAparelho" }
+      responses:
+        "201":
+          description: Aparelho registrado; o segredo aparece só aqui.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AparelhoRegistrado" }
+              example:
+                aparelho_id: "Zq7mR2xVt9KcB4nLw0PfH6sJd1YgE3uA8oTiN5bXkQc"
+                push_registrado: true
+                assinaturas: 0
+                limite_assinaturas: 60
+                inatividade_expira_dias: 180
+                segredo: "q8Vt3Jm0Yb2wXk6Lr1Nc9Pz4Hs7Ga5Fd0Ue3Ti8Oy2Wq"
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}:
+    patch:
+      tags: [alertas]
+      summary: Trocar ou apagar o token de push do aparelho
+      operationId: atualizarAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        `token_push: null` desliga o push e mantém a central de alertas. Um
+        token que outro aparelho usa passa para este e sai do outro.
+        Aparelho inexistente e segredo errado respondem o MESMO `401
+        aparelho_nao_autorizado`.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AtualizacaoAparelho" }
+      responses:
+        "200":
+          description: Estado atual do aparelho.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Aparelho" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [alertas]
+      summary: Apagar o aparelho e tudo dele
+      operationId: apagarAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        Apaga o aparelho, o token de push, todas as assinaturas e todos os
+        alertas da central. Não há recuperação; o segredo deixa de valer.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "204": { description: Apagado. }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}/assinaturas:
+    get:
+      tags: [alertas]
+      summary: Assinaturas do aparelho
+      operationId: listarAssinaturasAparelho
+      x-estado: implemented
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "200":
+          description: Combinações de posto e tipo de aviso ligadas neste aparelho.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListaAssinaturasAlerta" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}/assinaturas/{posto_id}/{tipo}:
+    put:
+      tags: [alertas]
+      summary: Ligar um tipo de aviso para um posto
+      operationId: assinarAlerta
+      x-estado: implemented
+      security: []
+      description: >
+        Opt-in explícito por posto e por tipo. Idempotente: `201` ao criar,
+        `200` se já existia. O detector só avisa sobre o que a base soube
+        DEPOIS da assinatura — assinar não dispara aviso sobre publicação
+        antiga. Teto por aparelho em `limite_assinaturas` (`409
+        limite_de_assinaturas`). Posto inexistente ou id fora do formato:
+        `404 posto_nao_encontrado`.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/PostoId"
+        - $ref: "#/components/parameters/TipoAlerta"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "200":
+          description: Já estava ligada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssinaturaAlerta" }
+        "201":
+          description: Ligada agora.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssinaturaAlerta" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [alertas]
+      summary: Desligar um tipo de aviso para um posto
+      operationId: desassinarAlerta
+      x-estado: implemented
+      security: []
+      description: >
+        Remove a assinatura (não a desativa). Repetir também responde `204`.
+        Alertas já gravados na central continuam lá até a retenção.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/PostoId"
+        - $ref: "#/components/parameters/TipoAlerta"
+        - $ref: "#/components/parameters/SegredoAparelho"
+      responses:
+        "204": { description: Desligada. }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/aparelhos/{aparelho_id}/alertas:
+    get:
+      tags: [alertas]
+      summary: Central de alertas do aparelho
+      operationId: listarAlertasAparelho
+      x-estado: implemented
+      security: []
+      description: >
+        Do mais novo para o mais antigo, por cursor keyset. Cada alerta diz,
+        em campos separados, **o que disparou** (fonte e data), a
+        **cobertura** da fonte e **o que fazer** (abrir a ficha e ler). Alerta
+        avisa que uma fonte publicou algo; não indica problema no posto, não
+        tem score nem ordenação por posto, e não traz o nome do posto — o app
+        o resolve pelo `posto_id`. Ausência de alerta não atesta nada. Todo
+        texto passou pelo Guardião de linguagem ao ser gravado e é conferido
+        de novo na leitura. O push, quando ligado, leva no `data` SÓ o
+        `alerta_id`; o app busca o resto aqui.
+      parameters:
+        - $ref: "#/components/parameters/AparelhoId"
+        - $ref: "#/components/parameters/SegredoAparelho"
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 64 }
+          description: Cursor opaco da página anterior; recusado com `400 cursor_invalido`.
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Página da central.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaginaAlertas" }
+              example:
+                aparelho_id: "3f1c9a2e-5b7d-4e1a-9c3b-2d8f6a4e7b10"
+                limite: 50
+                proximo_cursor: null
+                itens:
+                  - alerta_id: 812
+                    posto_id: "posto-abc123"
+                    tipo: qualidade_pmqc
+                    tipo_rotulo: "Nova coleta de qualidade (PMQC)"
+                    titulo: "Nova coleta PMQC publicada"
+                    o_que_disparou: "A ANP publicou no PMQC uma nova coleta de amostra deste posto, feita em 03/12/2026 (produto: Gasolina comum)."
+                    cobertura: "O PMQC é amostral: o resultado vale para o produto e a data da coleta, não para outros dias nem para outros produtos."
+                    o_que_fazer: "Abra a ficha do posto para ver o resultado de cada ensaio, com fonte e data."
+                    data_referencia: "2026-12-03"
+                    fonte: F02
+                    fonte_rotulo: "ANP · PMQC"
+                    criado_em: "2026-12-15T09:12:00Z"
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/guia:
+    get:
+      tags: [guia]
+      summary: Guia do consumidor (somente itens aprovados)
+      operationId: obterGuia
+      x-estado: implemented
+      security: []
+      description: >
+        As quatro seções do guia do consumidor, sempre nesta ordem e sempre
+        presentes: `testes-no-posto`, `informacoes-no-posto`,
+        `canais-oficiais` e `pmqc`. A ordem dos itens é a de `ordem`.
+
+
+        **Só sai item aprovado pela revisão jurídica**, com ao menos uma
+        referência oficial conferida (`referencias[]` nunca vem vazio). Item em
+        rascunho ou em revisão não sai, em nenhuma condição. Enquanto nenhum
+        item estiver aprovado, a resposta é 200 com seções vazias,
+        `estado: aguardando_revisao` e `aviso` explicando — não é erro.
+
+
+        `versao` muda se, e somente se, o conteúdo devolvido muda: o cliente
+        pode guardá-la e comparar. `atualizado_em` é o instante da publicação
+        mais recente entre os itens devolvidos (`null` se nenhum). Quem
+        escreveu ou aprovou não faz parte da borda pública.
+
+
+        Com `uf`, saem os itens nacionais (`uf: null`) e os daquela UF. Sem
+        `uf`, saem todos. Outro parâmetro é `422 parametro_desconhecido`.
+      parameters:
+        - $ref: "#/components/parameters/UfGuia"
+      responses:
+        "200":
+          description: Guia com as quatro seções; itens somente aprovados.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Guia" }
+              example:
+                versao: "3f1c0a9b7d2e4c55"
+                atualizado_em: null
+                estado: aguardando_revisao
+                aviso: >-
+                  O conteúdo do guia aguarda revisão jurídica. Nenhum item foi
+                  publicado ainda; cada item só é servido depois de aprovado,
+                  com a referência oficial conferida.
+                uf: null
+                secoes:
+                  - { secao: testes-no-posto, itens: [] }
+                  - { secao: informacoes-no-posto, itens: [] }
+                  - { secao: canais-oficiais, itens: [] }
+                  - { secao: pmqc, itens: [] }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/guia/{secao}:
+    get:
+      tags: [guia]
+      summary: Uma seção do guia do consumidor (somente itens aprovados)
+      operationId: obterSecaoGuia
+      x-estado: implemented
+      security: []
+      description: >
+        Mesma regra de `obterGuia`, para uma seção. Seção fora da lista
+        fechada é `404 secao_nao_encontrada`; seção conhecida sem item
+        aprovado é 200 com `itens: []` e `estado: aguardando_revisao`.
+        `versao` aqui é a do conteúdo DESTA seção.
+      parameters:
+        - name: secao
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/SecaoGuiaId" }
+        - $ref: "#/components/parameters/UfGuia"
+      responses:
+        "200":
+          description: Itens aprovados da seção.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecaoGuia" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/postos/{posto_id}/etanol-gasolina:
+    get:
+      tags: [postos]
+      summary: Custo estimado por km com etanol e com gasolina, para um modelo, neste posto
+      operationId: getEtanolGasolina
+      x-estado: implemented
+      security: []
+      description: >
+        **Desligado por padrão (APP-11).** A licença da tabela PBE Veicular do
+        Inmetro (F12, candidata) está em avaliação jurídica: o rodapé do portal
+        declara CC BY-ND 3.0 e a notícia oficial fala em reprodução gratuita
+        com citação da fonte. Enquanto o ambiente não liberar explicitamente a
+        publicação, TODA chamada responde `503 pbe_aguardando_liberacao` — antes
+        de validar parâmetros e sem consultar dado nenhum.
+
+
+        **O que calcula, e só isso.** Para o modelo (`modelo_id`, de
+        `buscarVeiculosPBE`) e a condição pedida (`cidade` OU `estrada`; nunca
+        uma média das duas), usa o preço de etanol hidratado e de gasolina
+        comum do MESMO posto na MESMA semana ANP (F03, `valor_venda` não nulo,
+        em R$/litro) e devolve o custo estimado por km de cada combustível
+        (preço ÷ km/l), a razão de preços (etanol ÷ gasolina) e a razão de
+        consumo do modelo (km/l etanol ÷ km/l gasolina), com edição e revisão
+        PBE, semana ANP, fonte e localizador de cada número e um `aviso` fixo
+        de estimativa. Não indica qual combustível usar, não promete economia
+        e não aplica regra genérica de 70%.
+
+
+        **A semana.** Sem `semana`, é a semana ANP mais recente (no `as_of`) em
+        que o posto tem observação de QUALQUER dos dois produtos. Se nela
+        faltar um dos preços, a resposta é `200` com `estado:
+        sem_par_de_precos`, `calculo: null` e `motivo` — a rota não procura uma
+        semana mais antiga que feche o par. Com `semana` (domingo), é aquela
+        semana; outro dia é `422 semana_nao_e_domingo`. Fora de
+        [2004-01-01, data do `as_of` + 7 dias] é `422
+        semana_fora_do_intervalo`.
+
+
+        **Recusas explícitas, nunca valor padrão.** Posto sem cadastro vigente:
+        `404 posto_nao_encontrado`. Modelo inexistente: `404
+        modelo_pbe_nao_encontrado`. Modelo que a tabela não registra como flex:
+        `422 veiculo_nao_flex`. Consumo não publicado para a condição com um
+        dos combustíveis: `422 consumo_pbe_ausente`. Parâmetro fora da lista:
+        `422 parametro_desconhecido`.
+
+
+        **`as_of`.** Aplica-se ao eixo de TRANSAÇÃO do modelo (qual revisão
+        PBE a base conhecia) e aos dois eixos do preço. A validade do modelo é
+        o ano da edição e não restringe a consulta: um carro da edição 2025
+        continua consultável em 2026. Números de edições diferentes não se
+        comparam.
+      parameters:
+        - $ref: "#/components/parameters/PostoId"
+        - name: modelo_id
+          in: query
+          required: true
+          schema: { type: string, maxLength: 40, pattern: "^pbe-[0-9]{4}-[0-9a-f]{16}$" }
+          description: identificador derivado devolvido por `buscarVeiculosPBE`; estável só dentro da edição.
+        - name: condicao
+          in: query
+          required: true
+          schema: { type: string, enum: [cidade, estrada] }
+        - name: semana
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: domingo de início da semana ANP; omitida, a mais recente com observação.
+        - $ref: "#/components/parameters/AsOf"
+      responses:
+        "200":
+          description: >
+            Cálculo (`estado: calculado`) ou explicação de por que não há
+            cálculo (`estado: sem_par_de_precos`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EtanolGasolina" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/veiculos/pbe:
+    get:
+      tags: [veiculos]
+      summary: Busca de modelos da tabela PBE Veicular (para escolher o modelo_id)
+      operationId: buscarVeiculosPBE
+      x-estado: implemented
+      security: []
+      description: >
+        **Desligado por padrão (APP-11):** sem liberação explícita da licença,
+        `503 pbe_aguardando_liberacao`, antes de validar parâmetros.
+
+
+        Versões de veículo da tabela PBE Veicular do Inmetro vivas no `as_of`
+        (eixo de transação: a revisão mais recente que a base conhecia). Todos
+        os termos de `q` (até cinco) precisam aparecer em marca, modelo, versão
+        ou motor, sem acento e com caixa indiferente; menos de 2 caracteres é
+        `422 busca_curta`. Ordem: edição mais recente, depois marca, modelo e
+        versão. Sem cursor: a lista serve para escolher, e `truncado` pede uma
+        busca mais específica.
+
+
+        Consumo de LABORATÓRIO, com combustível de ensaio: não é consumo real,
+        e números de edições diferentes não se comparam. Cidade e estrada vêm
+        separados; `null` onde a tabela não publica o número (veículo não flex,
+        por exemplo). A fonte não publica identificador de modelo: `modelo_id`
+        é derivado do texto e estável só dentro da edição.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, maxLength: 100 }
+        - name: edicao
+          in: query
+          required: false
+          schema: { type: integer, minimum: 2008, maximum: 2100 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: "#/components/parameters/AsOf"
+      responses:
+        "200":
+          description: Modelos que casam com a busca.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaginaVeiculosPBE" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/webhooks/assinaturas:
     post:
@@ -611,8 +1365,13 @@ components:
       name: posto_id
       in: path
       required: true
-      schema: { type: string }
-      description: Identificador canônico (ADR-003).
+      schema: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
+      description: >
+        Identificador canônico (ADR-003): letras, dígitos, `-` e `_`, começando
+        por letra ou dígito, até 64 caracteres (o id emitido hoje é um uuid em
+        texto). No CAMINHO, um id fora do formato responde `404
+        posto_nao_encontrado`, como um id bem formado que não existe — não há
+        posto com esse id —, e o `detail` não repete o valor recebido.
     AsOf:
       name: as_of
       in: query
@@ -638,8 +1397,10 @@ components:
     Cursor:
       name: cursor
       in: query
-      schema: { type: string }
-      description: Cursor keyset opaco da página anterior.
+      schema: { type: string, maxLength: 512 }
+      description: >
+        Cursor keyset opaco da página anterior. Cursor recusado (`400
+        cursor_invalido`) traz mensagem fixa, sem o conteúdo decodificado.
     Limit:
       name: limit
       in: query
@@ -650,6 +1411,36 @@ components:
       required: true
       schema: { type: string, format: uuid }
       description: Obrigatória em todo POST com efeito.
+
+    UfGuia:
+      name: uf
+      in: query
+      required: false
+      description: >
+        Sigla de uma das 27 UFs (caixa indiferente, ecoada em maiúsculas).
+        Devolve os itens nacionais e os desta UF.
+      schema: { type: string, minLength: 2, maxLength: 2 }
+    AparelhoId:
+      name: aparelho_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 43, maxLength: 43, pattern: "^[A-Za-z0-9_-]{43}$" }
+      description: >
+        Identificador aleatório gerado pelo SERVIDOR em `registrarAparelho`.
+        Não é ligado a pessoa nenhuma; fora do formato, responde `401
+        aparelho_nao_autorizado`. Aparece no caminho da URL: logs de borda o
+        veem (o segredo vai em cabeçalho).
+    SegredoAparelho:
+      name: X-Aparelho-Segredo
+      in: header
+      required: true
+      schema: { type: string, maxLength: 128 }
+      description: Segredo devolvido uma única vez por `registrarAparelho`.
+    TipoAlerta:
+      name: tipo
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/TipoAlerta" }
 
   responses:
     Problem:
@@ -672,7 +1463,7 @@ components:
     Posto:
       type: object
       additionalProperties: false
-      required: [posto_id, versao_snapshot, as_of, qualidade_combustivel]
+      required: [posto_id, versao_snapshot, as_of, qualidade_combustivel, situacao_cadastral, localizacao, declarado]
       properties:
         posto_id: { type: string }
         versao_snapshot: { type: string, description: 'versão as-of exibida — todo número é reproduzível. Até existir snapshot materializado, formato provisório `cargas/F01:n,F02:n,F03:n`, resolvível contra ingestao.carga' }
@@ -686,31 +1477,394 @@ components:
         cadastro_desde: { type: string, format: date-time, description: início da validade do cadastro vigente (armadilha 7 — data da coleta) }
         cargas:
           type: array
-          description: frescor por fonte no momento da resposta
-          items:
-            type: object
-            additionalProperties: false
-            properties:
-              fonte: { type: string }
-              carga_id: { type: integer }
-              coletado_em: { type: string, format: date-time }
-        situacao_cadastral: { type: string, description: fase Entrega — ausente na API mínima }
+          description: >
+            Frescor por fonte no momento da resposta, só das fontes que a ficha
+            serve: F06 não aparece enquanto o gate de privacidade estiver aberto
+            (decisão de 2026-12-17; o frescor global dela fica em `/saude`).
+            Cada item separa DUAS
+            perguntas: `coletado_em` é quando a PLATAFORMA leu a fonte;
+            `referencia_inicio`/`referencia_fim` dizem a que período o DADO se
+            refere, e `publicado_em` é a data que a própria fonte declara. Não
+            leia uma pela outra: uma fonte lida ontem pode trazer dado de dois
+            meses atrás.
+          items: { $ref: "#/components/schemas/FrescorFonte" }
+        situacao_cadastral:
+          $ref: "#/components/schemas/SituacaoCadastral"
+        localizacao:
+          $ref: "#/components/schemas/LocalizacaoPosto"
         selo_transparencia: { type: boolean, description: fase Entrega — ausente na API mínima }
         fatos_recentes:
           type: array
+          description: >
+            Recorte limitado por tipo dos fatos oficiais do posto. Hoje são
+            servidos `cadastro`, `pmqc` e `preco`; `atendimento` (F06) não é
+            servido enquanto o gate de privacidade da F06 estiver aberto
+            (decisão de 2026-12-17). Ignore tipo desconhecido.
           items: { $ref: "#/components/schemas/Fato" }
         qualidade_combustivel:
           $ref: "#/components/schemas/QualidadeCombustivel"
+        declarado:
+          $ref: "#/components/schemas/Declarado"
         contraditorio:
           type: array
-          description: Manifestações do posto sobre fatos exibidos.
+          maxItems: 50
+          description: >
+            Manifestações do posto sobre fatos exibidos (APP-21). Cada item é
+            uma MANIFESTAÇÃO DO POSTO — nunca correção do dado oficial: o fato
+            da fonte continua exibido como a fonte o publicou, e nada aqui o
+            altera, oculta ou reordena. Exibir sempre com `rotulo` e `aviso`.
+
+
+            Dois estados: `em_revisao` é um marcador neutro de que o posto
+            apontou possível erro da PLATAFORMA (vínculo ou leitura) e a
+            equipe da plataforma, na triagem, aceitou analisar o pedido — o
+            próprio estabelecimento não consegue pôr o marcador. O marcador
+            não traz texto, não diz que o fato está errado e tem prazo: some
+            sozinho da ficha no vencimento (padrão de 30 dias, configurável
+            até 90) se a análise não terminar antes. `respondido` traz a
+            manifestação que o posto escreveu, aprovada por uma segunda pessoa
+            do estabelecimento (outra identidade, não só outro vínculo) e pela
+            checagem automática de linguagem; é texto do posto, não da
+            plataforma. Quem pediu, quem aprovou, quem triou e a organização
+            não atravessam a borda.
+
+
+            Quando mais de uma organização tem unidade ativa vinculada ao
+            mesmo posto, só a do vínculo mais antigo aparece (declarado e
+            contraditório pela mesma regra); a disputa vai para a fila de
+            operação da plataforma. Organização ou unidade suspensa some
+            inteira da ficha.
+
+
+            Lista vazia quando o posto não tem manifestação, quando a ficha foi
+            pedida com `as_of` (não é bitemporal), ou quando a leitura está
+            desligada ou indisponível no ambiente — a falha esconde a
+            manifestação, nunca o dado oficial.
           items:
             type: object
             additionalProperties: false
             properties:
-              fato_ref: { type: string }
-              manifestacao: { type: string }
-              data: { type: string, format: date }
+              fato_ref:
+                type: string
+                maxLength: 160
+                description: >
+                  referência ao fato da ficha, na forma `secao[:parte...]`
+                  (ex. `fatos_recentes:autuacao:2026-11-03`, `qualidade_combustivel`)
+              manifestacao:
+                type: string
+                maxLength: 1000
+                description: >
+                  texto do posto; presente só quando `estado` é `respondido`.
+                  TEXTO PURO: sem marcação (`<`, `>`), sem esquema de URL
+                  executável e sem caractere de controle ou de formatação
+                  invisível (a única quebra admitida é `\n`). Exibir como
+                  texto, nunca interpretar como HTML ou Markdown.
+              data:
+                type: string
+                format: date
+                description: dia (Brasília) em que o item passou a ser exibido neste estado
+              estado:
+                type: string
+                enum: [em_revisao, respondido]
+              natureza:
+                type: string
+                enum: [declarado_pelo_estabelecimento]
+              rotulo:
+                type: string
+                description: rótulo de origem pronto para exibição (hoje "Manifestação do posto")
+              aviso:
+                type: string
+                description: >
+                  frase pronta: em `respondido`, que a manifestação é do posto
+                  e não altera o dado oficial; em `em_revisao`, que o posto
+                  pediu a revisão e a plataforma aceitou analisar, sem indicar
+                  que o dado esteja errado
+
+    Declarado:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [natureza, rotulo, aviso, versao, publicado_em, horario, servicos, pagamento, precos, promocoes]
+      description: >
+        O que o PRÓPRIO POSTO informou e a publicação governada da plataforma
+        de gestão aprovou (APP-20, gate G4). Não é dado oficial: fica neste
+        bloco, rotulado pela origem, e nenhum campo daqui é fundido com os
+        campos oficiais da ficha — em particular, `precos[]` NUNCA substitui
+        nem compõe o preço da ANP; divergência entre os dois se exibe lado a
+        lado, sem juízo. Declarado não altera busca, filtros, ordenação nem
+        mapa (`listarPostos`, `listarPostosMapa` não o consultam).
+
+
+        Só entra publicação vigente: aprovada por uma segunda pessoa do
+        estabelecimento, aprovada pela checagem automática de linguagem e não
+        suspensa; itens fora da vigência somem a cada leitura. Suspensão
+        retira o item na próxima resposta depois que a projeção é atualizada
+        (alvo operacional: 60 s). Nenhum identificador interno (autor,
+        revisor, organização, unidade, publicação) atravessa a borda.
+
+
+        Todo texto deste bloco (nomes, descrições, exceções, produto,
+        unidade, título, texto e condições de promoção) é TEXTO PURO: o
+        posto não consegue publicar marcação (`<`, `>`), esquema de URL
+        executável, caractere de controle ou de formatação invisível, termo
+        do léxico bloqueado nem dado pessoal (CPF, e-mail, telefone), e a
+        borda omite o item que vier assim. Exibir como texto, nunca
+        interpretar como HTML ou Markdown. Horário publicado depois
+        substitui o anterior nos dias em comum.
+
+
+        `null` quando: o posto não tem nada publicado; a ficha foi pedida com
+        `as_of` (o declarado não é bitemporal — reconstrução histórica não o
+        inclui); a leitura do declarado está desligada no ambiente ou
+        indisponível no momento. A indisponibilidade nunca derruba a ficha e
+        nunca serve declaração antiga como atual. Cliente offline deve exibir
+        a data da cópia que guardou (`publicado_em`).
+      properties:
+        natureza:
+          type: string
+          enum: [declarado_pelo_estabelecimento]
+        rotulo:
+          type: string
+          description: rótulo de origem pronto para exibição (hoje "Informado pelo posto"); exibir sempre junto do bloco
+        aviso:
+          type: string
+          description: frase pronta explicando a natureza do bloco, revisada contra o léxico bloqueado
+        versao:
+          type: string
+          description: >
+            Identificador OPACO do conjunto exibido; muda quando qualquer item
+            entra, sai ou muda. Só serve para comparar igualdade (cache
+            offline) — não é ordenável nem decodificável.
+        publicado_em:
+          type: string
+          format: date-time
+          description: instante da publicação mais recente entre os itens exibidos
+        horario:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/HorarioDeclarado" }
+        servicos:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/ServicoDeclarado" }
+        pagamento:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/PagamentoDeclarado" }
+        precos:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/PrecoDeclarado" }
+        promocoes:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/PromocaoDeclarada" }
+
+    HorarioDeclarado:
+      type: object
+      additionalProperties: false
+      required: [dias, abre, fecha, excecoes, declarado_em]
+      properties:
+        dias:
+          type: array
+          minItems: 1
+          items: { type: string }
+          description: dias como o posto declarou (ex.  `seg`, `ter`)
+        abre: { type: string, pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" }
+        fecha: { type: string, pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" }
+        excecoes:
+          type: array
+          items: { type: string }
+          description: exceções em texto (ex. feriados), como o posto declarou
+        declarado_em:
+          type: string
+          format: date-time
+          description: quando o posto submeteu esta declaração para revisão
+
+    ServicoDeclarado:
+      type: object
+      additionalProperties: false
+      required: [nome, descricao, declarado_em]
+      properties:
+        nome: { type: string }
+        descricao: { type: [string, "null"] }
+        declarado_em: { type: string, format: date-time }
+
+    PagamentoDeclarado:
+      type: object
+      additionalProperties: false
+      required: [forma, rotulo, declarado_em]
+      properties:
+        forma:
+          type: string
+          enum: [dinheiro, pix, cartao_debito, cartao_credito, cartao_frota, vale_combustivel]
+          description: catálogo fechado; valor novo só entra por mudança deste contrato
+        rotulo: { type: string, description: "nome legível da forma de pagamento" }
+        declarado_em: { type: string, format: date-time }
+
+    PrecoDeclarado:
+      type: object
+      additionalProperties: false
+      required: [produto, valor, unidade, forma_pagamento, inicio, fim, declarado_em]
+      description: >
+        Preço INFORMADO PELO POSTO. Não é observação da ANP e não tem relação
+        com `PrecoSemanal`; `produto` é o texto do posto, não o produto
+        canônico da fonte oficial.
+      properties:
+        produto: { type: string }
+        valor: { type: number, exclusiveMinimum: 0 }
+        unidade: { type: string, description: "unidade como o posto declarou (ex. `R$/litro`)" }
+        forma_pagamento: { type: [string, "null"], description: "forma de pagamento à qual o preço se aplica, quando declarada" }
+        inicio: { type: string, description: "início da validade, `AAAA-MM-DD` ou instante RFC 3339 com fuso" }
+        fim: { type: [string, "null"], description: "fim da validade, mesmo formato de `inicio`; `null` sem fim declarado" }
+        declarado_em: { type: string, format: date-time }
+
+    PromocaoDeclarada:
+      type: object
+      additionalProperties: false
+      required: [titulo, texto, condicoes, valido_ate, publicidade, rotulo, declarado_em]
+      description: Conteúdo promocional do posto. É publicidade e deve ser exibido como tal.
+      properties:
+        titulo: { type: string }
+        texto: { type: string }
+        condicoes: { type: [string, "null"] }
+        valido_ate: { type: [string, "null"], format: date, description: "último dia de validade (inclusive), no fuso de Brasília" }
+        publicidade: { type: boolean, const: true }
+        rotulo: { type: string, description: "rótulo pronto para exibição (hoje \"Publicidade\")" }
+        declarado_em: { type: string, format: date-time }
+
+    ProdutoRotulo:
+      type: string
+      description: >
+        Rótulo canônico do produto para leitura (ex.: `GASOLINA C COMUM` →
+        `Gasolina comum`), da tabela única versionada no backend. Sem
+        equivalência conhecida, é o texto da fonte SEM alteração. O campo
+        `produto` ao lado continua com o texto original.
+
+    FonteRotulo:
+      type: string
+      description: >
+        Nome legível da fonte (ex.: `F02` → `ANP · PMQC`, `GEO-01` →
+        `Estimada pelo endereço`), da tabela única versionada no backend.
+        Código sem equivalência volta como veio. O campo `fonte` ao lado
+        continua com o código.
+
+    FrescorFonte:
+      type: object
+      additionalProperties: false
+      required:
+        - fonte
+        - fonte_rotulo
+        - carga_id
+        - coletado_em
+        - referencia_inicio
+        - referencia_fim
+        - publicado_em
+      properties:
+        fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        carga_id: { type: integer, description: última carga registrada da fonte }
+        coletado_em:
+          type: string
+          format: date-time
+          description: >
+            Quando a PLATAFORMA leu a fonte pela última vez com dado novo
+            ("lido pela plataforma"). NÃO é a data do dado.
+        referencia_inicio:
+          type: [string, "null"]
+          format: date
+          description: >
+            Início (inclusive) do período a que o DADO se refere ("data do
+            dado"), declarado pelas próprias linhas: F02 — menor data de coleta
+            das amostras do arquivo; F03 — primeira semana ANP do arquivo;
+            GEO-ANP — menor data de obtenção das posições do snapshot. É o
+            período MAIS RECENTE entre as cargas da fonte, não necessariamente
+            o da carga `carga_id` (reprocessar competência antiga não faz a
+            fonte parecer atrasada). `null` quando a fonte não declara período
+            (F01 é retrato do presente; F06) ou para cargas anteriores ao
+            registro do período — o cliente mostra "não informada".
+        referencia_fim:
+          type: [string, "null"]
+          format: date
+          description: >
+            Fim EXCLUSIVO do mesmo período (`[referencia_inicio,
+            referencia_fim)`, como `semana_fim`): para mostrar o último dia
+            coberto, subtraia um dia. `null` junto com `referencia_inicio`.
+        publicado_em:
+          type: [string, "null"]
+          format: date-time
+          description: >
+            Data de publicação que a PRÓPRIA FONTE declara para o arquivo —
+            hoje só a F01 (cabeçalho Last-Modified do arquivo da ANP). `null`
+            quando a fonte não informa; nunca é preenchido com `coletado_em`.
+
+    SituacaoCadastral:
+      type: object
+      additionalProperties: false
+      required:
+        - codigo
+        - descricao
+        - autorizacao
+        - data_publicacao_autorizacao
+        - vigente_desde
+        - fonte
+        - fonte_rotulo
+        - localizador
+      description: >
+        Situação do posto COMO A FONTE PERMITE AFIRMAR. A F01 (relação de
+        revendedores varejistas da ANP) não publica coluna de situação: a única
+        afirmação que o dado sustenta é que o posto consta na relação. Como a
+        ficha só existe com cadastro F01 vigente no `as_of` (sem ele, 404), o
+        domínio de `codigo` tem hoje um valor só. Não é atestado de operação
+        nem de conformidade.
+      properties:
+        codigo:
+          type: string
+          enum: [consta_na_relacao_anp]
+          description: >
+            `consta_na_relacao_anp` — o posto consta na relação F01 vigente no
+            `as_of`. Valores novos só entram quando alguma fonte publicar
+            situação própria.
+        descricao:
+          type: string
+          description: frase pronta para exibição, factual, revisada contra o léxico bloqueado
+        autorizacao:
+          type: [string, "null"]
+          description: número da autorização como publicado na F01 (coluna `AUTORIZACAO`); `null` quando a fonte não informa
+        data_publicacao_autorizacao:
+          type: [string, "null"]
+          format: date
+          description: data de publicação da autorização como a F01 informa (coluna `DATAPUBLICACAO`); `null` quando a fonte não informa
+        vigente_desde:
+          type: string
+          format: date-time
+          description: início da validade do registro F01 vigente (mesmo valor de `cadastro_desde`)
+        fonte: { type: string, description: "sempre `F01`" }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        localizador: { type: string, description: linhagem do registro F01 }
+
+    LocalizacaoPosto:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [latitude, longitude, fonte, fonte_rotulo, coletado_em]
+      description: >
+        Posição escolhida para o posto no `as_of`, pela MESMA regra
+        determinística de `listarPostosMapa` (GEO-ANP vence GEO-01; depois
+        `coletado_em` mais recente; depois desempate por conteúdo) — para o
+        mesmo posto e `as_of`, ficha e mapa devolvem a mesma evidência. É uma
+        evidência, não coordenada oficial. `null` quando não há posição viva
+        no `as_of` — nunca `0,0` nem coordenada do município.
+      properties:
+        latitude: { type: number, minimum: -90, maximum: 90 }
+        longitude: { type: number, minimum: -180, maximum: 180 }
+        fonte:
+          type: string
+          enum: [GEO-ANP, GEO-01]
+          description: "`GEO-ANP` — posição publicada pela ANP; `GEO-01` — estimada pelo endereço (geocodificação)"
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        coletado_em:
+          type: string
+          format: date-time
+          description: quando a plataforma coletou a evidência (mesmo campo de `PontoMapa.coletado_em`)
 
     QualidadeCombustivel:
       type: object
@@ -753,17 +1907,21 @@ components:
       required:
         - data_coleta
         - produto
+        - produto_rotulo
         - grupo_produto
         - fonte
+        - fonte_rotulo
         - contagens
         - ensaios
       properties:
         data_coleta: { type: string, format: date }
         produto: { type: string, description: produto como publicado pela fonte }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
         grupo_produto:
           type: [string, "null"]
           description: grupo normalizado do produto quando a fonte o permite
         fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         contagens: { $ref: "#/components/schemas/ContagensPMQC" }
         ensaios:
           type: array
@@ -788,6 +1946,7 @@ components:
         - conforme
         - classificacao
         - fonte
+        - fonte_rotulo
         - data_coleta
       properties:
         ensaio: { type: string }
@@ -802,6 +1961,7 @@ components:
           type: string
           enum: [conforme, não conforme, não classificado]
         fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         data_coleta: { type: string, format: date }
 
     Fato:
@@ -809,15 +1969,25 @@ components:
       additionalProperties: false
       required: [tipo, data_validade, fonte, localizador]
       properties:
-        tipo: { type: string, enum: [pmqc, autuacao, aferição, cadastro, preco, atendimento] }
+        tipo:
+          type: string
+          enum: [pmqc, autuacao, aferição, cadastro, preco, atendimento]
+          description: >
+            Vocabulário estável do contrato, não lista do que é servido hoje.
+            `autuacao` e `aferição` não têm contrato público aprovado e não
+            são servidos; `atendimento` (F06) deixou de ser servido em
+            2026-12-17 e só volta quando o gate de privacidade da F06 for
+            decidido. O valor fica no enum para não quebrar cliente gerado a
+            partir do contrato.
         data_validade: { type: string, format: date }
         descricao: { type: string, description: "factual, datada — política de linguagem aplicada na origem" }
         fonte: { type: string }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem até a origem }
 
     MediaRegional:
       type: object
-      required: [escopo, nome, uf, media, amostras]
+      required: [escopo, nome, uf, media, amostras, cobertura_suficiente]
       description: >
         Média de `valor_venda` do produto na semana, restrita a um escopo
         geográfico. Sem `localizador`: é agregado de muitos fatos, não há origem
@@ -828,17 +1998,27 @@ components:
         uf: { type: string, description: "UF do escopo — sempre presente, inclusive no escopo municipio" }
         media: { type: number, description: média aritmética simples de valor_venda no produto+semana+escopo }
         amostras: { type: integer, minimum: 1, description: "postos DISTINTOS que sustentam a média (cobertura), nunca contagem de linhas" }
+        cobertura_suficiente:
+          type: boolean
+          description: >
+            `true` quando `amostras` ≥ 5 — piso único de cobertura, versionado
+            no backend junto dos rótulos (`pic.api.apresentacao`). Abaixo dele a
+            média se apoia em poucos postos e a comparação com o preço do posto
+            deve ser apresentada como apenas indicativa. É juízo sobre a MÉDIA,
+            nunca sobre o posto, e não ordena postos.
 
     ItemContextoRegional:
       type: object
-      required: [produto, preco_posto, semana_inicio, semana_fim, fonte, medias]
+      required: [produto, produto_rotulo, preco_posto, semana_inicio, semana_fim, fonte, fonte_rotulo, medias]
       properties:
         produto: { type: string }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
         preco_posto: { type: number, description: valor_venda estruturado do posto (não é parse de texto) }
         unidade: { type: [string, "null"], description: "unidade da fonte, ex.: R$ / litro" }
         semana_inicio: { type: string, format: date, description: "início da semana ANP [domingo, domingo+7)" }
         semana_fim: { type: string, format: date, description: "fim exclusivo da semana ANP (domingo+7)" }
         fonte: { type: string, description: fonte do preço (F03/SLP) }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem do fato de preço do próprio posto — dado de auditoria }
         medias:
           type: array
@@ -899,6 +2079,7 @@ components:
       required:
         - posto_id
         - produto
+        - produto_rotulo
         - valor_venda
         - unidade
         - bandeira
@@ -908,6 +2089,7 @@ components:
         - semana_inicio
         - semana_fim
         - fonte
+        - fonte_rotulo
         - localizador
       description: >
         Uma OBSERVAÇÃO de preço: posto × produto × semana ANP. Não é agregado —
@@ -915,6 +2097,7 @@ components:
       properties:
         posto_id: { type: string, description: "identificador canônico (ADR-003)" }
         produto: { type: string, description: "texto do produto como a ANP publica" }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
         valor_venda:
           type: [number, "null"]
           description: >
@@ -930,17 +2113,19 @@ components:
         semana_inicio: { type: string, format: date, description: "início da semana ANP [domingo, domingo+7)" }
         semana_fim: { type: string, format: date, description: "fim exclusivo da semana ANP (domingo+7)" }
         fonte: { type: string, description: "fonte do preço (F03/SLP)" }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem até a origem }
 
     FiltrosPrecos:
       type: object
       additionalProperties: false
-      required: [produto, uf, municipio, semana, semana_de, semana_ate]
+      required: [posto_id, produto, uf, municipio, semana, semana_de, semana_ate]
       description: >
         Recorte EFETIVAMENTE aplicado, já normalizado para a grafia da fonte.
         Contrato antifalha-silenciosa: quem recebe lista vazia lê aqui qual
         filtro produziu o vazio, em vez de supor que o filtro não pegou.
       properties:
+        posto_id: { type: [string, "null"], description: "posto pedido, como enviado" }
         produto: { type: [string, "null"] }
         uf: { type: [string, "null"] }
         municipio: { type: [string, "null"] }
@@ -950,9 +2135,115 @@ components:
 
     PaginaHistorico:
       type: object
+      additionalProperties: false
+      required: [posto_id, as_of, versao_snapshot, limite, itens, proximo_cursor]
       properties:
-        itens: { type: array, items: { $ref: "#/components/schemas/Fato" } }
-        proximo_cursor: { type: string }
+        posto_id: { type: string }
+        as_of: { type: string, format: date-time }
+        versao_snapshot: { type: string, description: "mesma semântica de `Posto.versao_snapshot`" }
+        limite: { type: integer, minimum: 1, maximum: 200, description: "limite DURO aplicado; pedir acima do teto é 422, nunca corte silencioso" }
+        itens:
+          type: array
+          description: >
+            Fatos em ordem decrescente de `data_validade`. Vazio significa
+            "nenhum fato público no recorte" — nunca atestado sobre o posto.
+          items: { $ref: "#/components/schemas/ItemHistorico" }
+        proximo_cursor:
+          type: [string, "null"]
+          description: >
+            Cursor keyset opaco da próxima página; `null` na última. Não
+            interprete nem construa cursores.
+
+    ItemHistorico:
+      description: >
+        Um fato do histórico. O campo `tipo` discrimina o formato; cada formato
+        é fechado e traz os campos próprios do tipo, já estruturados.
+      oneOf:
+        - $ref: "#/components/schemas/FatoHistoricoCadastro"
+        - $ref: "#/components/schemas/FatoHistoricoPMQC"
+        - $ref: "#/components/schemas/FatoHistoricoPreco"
+      discriminator:
+        propertyName: tipo
+        mapping:
+          cadastro: "#/components/schemas/FatoHistoricoCadastro"
+          pmqc: "#/components/schemas/FatoHistoricoPMQC"
+          preco: "#/components/schemas/FatoHistoricoPreco"
+
+    FatoHistoricoCadastro:
+      type: object
+      additionalProperties: false
+      required: [tipo, data_validade, fonte, localizador, razao_social, cnpj, bandeira, endereco, municipio, uf]
+      description: Versão do cadastro de revendedor (F01), retrato completo.
+      properties:
+        tipo: { type: string, const: cadastro }
+        data_validade: { type: string, format: date, description: "início da validade da versão — data da coleta (armadilha 7)" }
+        fonte: { type: string }
+        localizador: { type: string, description: linhagem até a origem }
+        razao_social: { type: string }
+        cnpj: { type: string, description: chave pública da fonte F01 — dado público de PJ }
+        bandeira: { type: [string, "null"], description: "bandeira registrada; `null` quando a fonte não declara" }
+        endereco: { type: [string, "null"], description: "logradouro, bairro e município, como na ficha" }
+        municipio: { type: [string, "null"], description: "nome do município, como publicado pela fonte" }
+        uf: { type: string }
+
+    FatoHistoricoPMQC:
+      type: object
+      additionalProperties: false
+      required: [tipo, data_validade, fonte, localizador, data_coleta, produto, grupo_produto, ensaio, resultado, unidade, conforme, classificacao]
+      description: >
+        Um ensaio de amostra do PMQC (F02). Classificação é fato sobre o
+        ensaio, não juízo sobre o posto.
+      properties:
+        tipo: { type: string, const: pmqc }
+        data_validade: { type: string, format: date }
+        fonte: { type: string }
+        localizador: { type: string, description: linhagem até a origem }
+        data_coleta: { type: string, format: date }
+        produto: { type: string, description: produto como publicado pela fonte }
+        grupo_produto: { type: [string, "null"], description: grupo normalizado do produto quando a fonte o permite }
+        ensaio: { type: string }
+        resultado: { type: [string, "null"], description: valor textual publicado pela fonte; não é convertido em score }
+        unidade: { type: [string, "null"] }
+        conforme: { type: [boolean, "null"], description: "valor tri-state da fonte; `null` significa não classificado" }
+        classificacao: { type: string, enum: [conforme, não conforme, não classificado] }
+
+    FatoHistoricoPreco:
+      type: object
+      additionalProperties: false
+      required: [tipo, data_validade, fonte, localizador, produto, valor_venda, unidade, semana_inicio, semana_fim]
+      description: Observação de preço da semana ANP (F03), nominal, na unidade da fonte.
+      properties:
+        tipo: { type: string, const: preco }
+        data_validade: { type: string, format: date, description: "igual a `semana_inicio`" }
+        fonte: { type: string }
+        localizador: { type: string, description: linhagem até a origem }
+        produto: { type: string, description: "texto do produto como a ANP publica" }
+        valor_venda:
+          type: [number, "null"]
+          description: "preço nominal; `null` quando a fonte publicou a observação sem preço de venda — nunca zero"
+        unidade: { type: [string, "null"], description: "unidade da fonte, ex.: R$ / litro" }
+        semana_inicio: { type: string, format: date, description: "início da semana ANP [domingo, domingo+7)" }
+        semana_fim: { type: string, format: date, description: "fim exclusivo da semana ANP (domingo+7)" }
+
+    ListaMunicipios:
+      type: object
+      additionalProperties: false
+      required: [uf, as_of, itens]
+      properties:
+        uf: { type: string, description: "UF aplicada, em maiúsculas (eco antifalha-silenciosa)" }
+        as_of: { type: string, format: date-time }
+        itens:
+          type: array
+          description: em ordem de byte do nome (collation `C`); vazio quando a UF não tem posto vigente no `as_of`
+          items: { $ref: "#/components/schemas/Municipio" }
+
+    Municipio:
+      type: object
+      additionalProperties: false
+      required: [nome, uf]
+      properties:
+        nome: { type: string, description: "nome como publicado pela fonte (F01); use sem transformação no filtro `municipio`" }
+        uf: { type: string }
     PaginaRanking:
       type: object
       properties:
@@ -1005,14 +2296,30 @@ components:
           description: fatos por conjunto (F01/F02/F03/F06)
         cargas:
           type: array
+          description: >
+            Mesmos campos de `Posto.cargas[]` (ver `FrescorFonte`), mais os
+            totais da fonte.
           items:
             type: object
             additionalProperties: false
-            required: [fonte, carga_id, coletado_em, cargas, linhas_carregadas]
+            required:
+              - fonte
+              - fonte_rotulo
+              - carga_id
+              - coletado_em
+              - referencia_inicio
+              - referencia_fim
+              - publicado_em
+              - cargas
+              - linhas_carregadas
             properties:
               fonte: { type: string }
+              fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
               carga_id: { type: integer }
-              coletado_em: { type: string, format: date-time }
+              coletado_em: { $ref: "#/components/schemas/FrescorFonte/properties/coletado_em" }
+              referencia_inicio: { $ref: "#/components/schemas/FrescorFonte/properties/referencia_inicio" }
+              referencia_fim: { $ref: "#/components/schemas/FrescorFonte/properties/referencia_fim" }
+              publicado_em: { $ref: "#/components/schemas/FrescorFonte/properties/publicado_em" }
               cargas: { type: integer, description: total de cargas da fonte }
               linhas_carregadas: { type: integer }
         execucoes:
@@ -1030,9 +2337,10 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [fonte, ultima_execucao, acao]
+            required: [fonte, fonte_rotulo, ultima_execucao, acao]
             properties:
               fonte: { type: string }
+              fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
               ultima_execucao: { type: string, format: date-time }
               acao:
                 type: string
@@ -1043,22 +2351,88 @@ components:
                   endereço que deixou de existir — e não falha da execução.
     PostoResumo:
       type: object
+      additionalProperties: false
+      required:
+        - posto_id
+        - razao_social
+        - bandeira
+        - municipio
+        - uf
+        - endereco
+        - ultima_coleta_pmqc
+        - ultima_pesquisa_preco
+      description: >
+        Cartão do posto na coleção. Os três últimos campos dizem SE e QUANDO há
+        dado público vinculado ao `posto_id`, todos no `as_of` da consulta.
+        `null` significa "sem dado público vinculado" — nunca zero e nunca
+        aprovação. Não há contagem de ensaios, resultado, preço nem qualquer
+        número que permita ordenar postos (ADR-005): para o conteúdo, a ficha
+        (`getPosto`) e o contexto regional.
       properties:
         posto_id: { type: string }
         razao_social: { type: string }
-        bandeira: { type: string }
-        municipio: { type: string }
+        bandeira: { type: [string, "null"], description: "como publicada no cadastro F01; null quando a fonte não declara" }
+        municipio: { type: [string, "null"] }
         uf: { type: string }
+        endereco:
+          type: [string, "null"]
+          description: >
+            Logradouro e número exatamente como publicados pela F01 (campo de
+            endereço do cadastro, sem bairro nem município, que têm campo
+            próprio). null quando a fonte não publicou.
+        ultima_coleta_pmqc:
+          type: [string, "null"]
+          format: date
+          description: >
+            Data da coleta PMQC (F02) vinculada ao posto mais recente conhecida
+            no `as_of`, qualquer que seja o resultado dos ensaios. null: nenhuma
+            amostra PMQC vinculada.
+        ultima_pesquisa_preco:
+          type: [string, "null"]
+          format: date
+          description: >
+            Início (domingo) da semana ANP mais recente em que há preço
+            publicado do posto (F03/SLP, `valor_venda` não nulo, qualquer
+            produto), conhecida no `as_of`. Mesma semântica de `semana_inicio`
+            em `getPrecos`. null: nenhum preço publicado do posto.
+    FiltrosPostos:
+      type: object
+      additionalProperties: false
+      required:
+        - uf
+        - municipio
+        - bandeira
+        - produto
+        - com_resultado_qualidade
+        - com_preco_ultima_pesquisa
+        - com_posicao_anp
+      description: >
+        Recorte EFETIVAMENTE aplicado à coleção, já normalizado (caixa alta,
+        sem acento para os textos). `null` significa que o filtro não foi
+        aplicado. Contrato antifalha-silenciosa, como `FiltrosPrecos`.
+      properties:
+        uf: { type: [string, "null"] }
+        municipio: { type: [string, "null"] }
+        bandeira: { type: [string, "null"] }
+        produto: { type: [string, "null"] }
+        com_resultado_qualidade: { type: [boolean, "null"] }
+        com_preco_ultima_pesquisa: { type: [boolean, "null"] }
+        com_posicao_anp: { type: [boolean, "null"] }
     PaginaPostos:
       type: object
+      additionalProperties: false
+      required: [itens, proximo_cursor, as_of, busca, filtros, ordem]
       properties:
         itens: { type: array, items: { $ref: "#/components/schemas/PostoResumo" } }
         proximo_cursor: { type: [string, "null"] }
         as_of: { type: string, format: date-time }
         busca: { type: [string, "null"], description: termo de busca efetivamente aplicado (eco antifalha-silenciosa); null quando não houve q }
+        filtros: { $ref: "#/components/schemas/FiltrosPostos" }
+        ordem: { type: string, enum: [posto_id, nome], description: "ordenação efetivamente aplicada" }
 
     PontoMapa:
       type: object
+      additionalProperties: false
       required:
         - evidencia_id
         - posto_id
@@ -1069,7 +2443,11 @@ components:
         - resultado_sha256
         - coletado_em
         - fonte
+        - fonte_rotulo
         - localizador
+        - endereco
+        - ultima_coleta_pmqc
+        - ultima_pesquisa_preco
       properties:
         evidencia_id: { type: integer, description: "identificador da evidência geográfica ESCOLHIDA para representar o posto neste recorte; não é localização canônica, e pode mudar quando uma coleta nova chega" }
         posto_id: { type: string }
@@ -1094,10 +2472,15 @@ components:
             Não confundir com `resultado_chave`, que é opcional.
         coletado_em: { type: string, format: date-time }
         fonte: { type: string, enum: [GEO-01, GEO-ANP] }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
         localizador: { type: string, description: linhagem interna da evidência geográfica }
+        endereco: { type: [string, "null"], description: "mesma semântica de `PostoResumo.endereco`, do cadastro F01 vigente que originou o ponto" }
+        ultima_coleta_pmqc: { type: [string, "null"], format: date, description: "mesma semântica de `PostoResumo.ultima_coleta_pmqc`; null = sem amostra PMQC vinculada" }
+        ultima_pesquisa_preco: { type: [string, "null"], format: date, description: "mesma semântica de `PostoResumo.ultima_pesquisa_preco`; null = sem preço publicado do posto" }
 
     MapaPostos:
       type: object
+      additionalProperties: false
       required: [itens, truncado, modo, limite, as_of]
       properties:
         itens:
@@ -1105,15 +2488,363 @@ components:
           description: >
             Um item por posto; `posto_id` não se repete. Cada item é a evidência
             escolhida pela regra determinística descrita em `listarPostosMapa`.
+            Modo `raio`: ordem crescente de `distancia_m`, desempate por
+            `posto_id` (collation `C`). Modo `bbox`: ordem por `posto_id`
+            (collation `C`).
           items: { $ref: "#/components/schemas/PontoMapa" }
         truncado:
           type: boolean
           description: >
             true quando há mais POSTOS no filtro do que o `limite`; cliente deve
-            reduzir viewport/raio. Conta postos, não evidências.
+            reduzir viewport/raio. Conta postos, não evidências. No modo `raio`,
+            os itens devolvidos são os `limite` postos mais próximos do centro e
+            os omitidos são os mais distantes (ver `listarPostosMapa`).
         modo: { type: string, enum: [bbox, raio] }
         limite: { type: integer, minimum: 1, maximum: 1000 }
         as_of: { type: string, format: date-time }
+
+    SecaoGuiaId:
+      type: string
+      enum: [testes-no-posto, informacoes-no-posto, canais-oficiais, pmqc]
+    EnvelopeGuia:
+      type: object
+      required: [versao, atualizado_em, estado, aviso, uf]
+      properties:
+        versao:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+          description: SHA-256 (16 primeiros hex) do conteúdo devolvido.
+        atualizado_em:
+          type: [string, "null"]
+          format: date-time
+          description: publicação mais recente entre os itens devolvidos; null sem itens.
+        estado:
+          type: string
+          enum: [publicado, aguardando_revisao]
+          description: "`aguardando_revisao` quando não há item aprovado no recorte."
+        aviso:
+          type: [string, "null"]
+          description: explicação para coleção vazia; null quando há itens.
+        uf:
+          type: [string, "null"]
+          description: UF aplicada (eco), ou null.
+    Guia:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeGuia"
+        - type: object
+          required: [secoes]
+          properties:
+            secoes:
+              type: array
+              minItems: 4
+              maxItems: 4
+              items:
+                type: object
+                additionalProperties: false
+                required: [secao, itens]
+                properties:
+                  secao: { $ref: "#/components/schemas/SecaoGuiaId" }
+                  itens:
+                    type: array
+                    items: { $ref: "#/components/schemas/ItemGuia" }
+      unevaluatedProperties: false
+    SecaoGuia:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeGuia"
+        - type: object
+          required: [secao, itens]
+          properties:
+            secao: { $ref: "#/components/schemas/SecaoGuiaId" }
+            itens:
+              type: array
+              items: { $ref: "#/components/schemas/ItemGuia" }
+      unevaluatedProperties: false
+    ItemGuia:
+      type: object
+      additionalProperties: false
+      description: >
+        Uma afirmação do guia, aprovada pela revisão jurídica, com as próprias
+        referências. Texto puro (sem marcação), já conferido contra o léxico
+        bloqueado.
+      required: [item_id, secao, ordem, uf, texto, referencias]
+      properties:
+        item_id: { type: string, pattern: "^[a-z0-9][a-z0-9-]{2,63}$" }
+        secao: { $ref: "#/components/schemas/SecaoGuiaId" }
+        ordem: { type: integer, minimum: 0 }
+        uf:
+          type: [string, "null"]
+          description: null = item nacional.
+        texto: { type: string, maxLength: 2000 }
+        referencias:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ReferenciaGuia" }
+    ReferenciaGuia:
+      type: object
+      additionalProperties: false
+      required: [tipo, titulo, numero, artigo, data, url, conferida_em]
+      properties:
+        tipo:
+          type: string
+          enum: [norma, pagina_oficial]
+          description: "`norma` traz número e data; `pagina_oficial` é página de órgão público."
+        titulo: { type: string }
+        numero: { type: [string, "null"] }
+        artigo: { type: [string, "null"] }
+        data:
+          type: [string, "null"]
+          format: date
+          description: data da norma; null em `pagina_oficial`.
+        url:
+          type: string
+          format: uri
+          description: https em domínio oficial (gov.br, leg.br, jus.br, mp.br).
+        conferida_em:
+          type: string
+          format: date
+          description: data em que a referência foi conferida na fonte oficial.
+    ConsumoPorCondicao:
+      type: object
+      additionalProperties: false
+      required: [cidade, estrada]
+      properties:
+        cidade: { type: [number, "null"], exclusiveMinimum: 0, description: "km/l na cidade; null quando não publicado" }
+        estrada: { type: [number, "null"], exclusiveMinimum: 0, description: "km/l na estrada; null quando não publicado" }
+    VeiculoPBE:
+      type: object
+      additionalProperties: false
+      description: >
+        Uma versão de veículo de UMA edição da tabela PBE Veicular do Inmetro
+        (F12, candidata). Textos como a fonte publica. Consumo medido em
+        laboratório com combustível de ensaio; não é consumo real.
+      required: [modelo_id, edicao, revisao, categoria, marca, modelo, versao, motor, transmissao,
+                 combustivel, flex, consumo_km_l, fonte, fonte_rotulo, localizador]
+      properties:
+        modelo_id: { type: string, pattern: "^pbe-[0-9]{4}-[0-9a-f]{16}$" }
+        edicao: { type: integer, description: ano da edição da tabela }
+        revisao: { type: integer, minimum: 0, description: "revisão da edição (REV05 → 5)" }
+        categoria: { type: [string, "null"] }
+        marca: { type: string }
+        modelo: { type: string }
+        versao: { type: [string, "null"] }
+        motor: { type: [string, "null"] }
+        transmissao: { type: [string, "null"] }
+        combustivel: { type: string, description: "texto da coluna de combustível, como publicado" }
+        flex: { type: boolean, description: "leitura de `combustivel`; grafia não reconhecida conta como não flex" }
+        consumo_km_l:
+          type: object
+          additionalProperties: false
+          required: [etanol, gasolina]
+          properties:
+            etanol: { $ref: "#/components/schemas/ConsumoPorCondicao" }
+            gasolina: { $ref: "#/components/schemas/ConsumoPorCondicao" }
+        fonte: { type: string, enum: [F12] }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        localizador: { type: string, description: linhagem até a linha do PDF preservado }
+    PaginaVeiculosPBE:
+      type: object
+      additionalProperties: false
+      required: [itens, truncado, limite, busca, edicao, as_of, aviso]
+      properties:
+        itens:
+          type: array
+          items: { $ref: "#/components/schemas/VeiculoPBE" }
+        truncado: { type: boolean, description: há mais modelos que casam; refine a busca }
+        limite: { type: integer }
+        busca:
+          type: [string, "null"]
+          description: >
+            Os termos que a busca usou, já normalizados (sem acento, caixa
+            alta, espaços colapsados, até cinco) — nunca o `q` como chegou.
+            `null` quando o texto pedido contém termo do léxico bloqueado ou
+            não é texto puro.
+        edicao: { type: [integer, "null"] }
+        as_of: { type: string, format: date-time }
+        aviso: { type: string, description: frase fixa sobre a natureza do consumo PBE }
+    PrecoEtanolGasolina:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [produto, produto_rotulo, valor_venda, unidade, fonte, fonte_rotulo, localizador]
+      properties:
+        produto: { type: string, description: texto da ANP }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
+        valor_venda: { type: number, exclusiveMinimum: 0 }
+        unidade: { type: [string, "null"] }
+        fonte: { type: string, enum: [F03] }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        localizador: { type: string }
+    EtanolGasolina:
+      type: object
+      additionalProperties: false
+      description: >
+        Estimativa de custo por km com etanol e com gasolina para UM modelo
+        PBE, com os preços do posto numa semana ANP. Números e fontes, sem
+        indicação de qual combustível usar.
+      required: [posto_id, as_of, condicao, estado, motivo, semana, modelo, consumo, precos,
+                 calculo, aviso]
+      properties:
+        posto_id: { type: string }
+        as_of: { type: string, format: date-time }
+        condicao: { type: string, enum: [cidade, estrada] }
+        estado: { type: string, enum: [calculado, sem_par_de_precos] }
+        motivo:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [codigo, detalhe]
+          description: null quando calculado.
+          properties:
+            codigo:
+              type: string
+              enum: [sem_preco_na_janela, sem_preco_etanol, sem_preco_gasolina,
+                     sem_preco_etanol_e_gasolina]
+            detalhe: { type: string }
+        semana:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [inicio, fim]
+          description: semana ANP usada `[inicio, fim)`; null quando não há observação nenhuma.
+          properties:
+            inicio: { type: string, format: date }
+            fim: { type: string, format: date }
+        modelo: { $ref: "#/components/schemas/VeiculoPBE" }
+        consumo:
+          type: object
+          additionalProperties: false
+          required: [condicao, etanol_km_l, gasolina_km_l, edicao, revisao, fonte, fonte_rotulo,
+                     localizador, aviso]
+          properties:
+            condicao: { type: string, enum: [cidade, estrada] }
+            etanol_km_l: { type: number, exclusiveMinimum: 0 }
+            gasolina_km_l: { type: number, exclusiveMinimum: 0 }
+            edicao: { type: integer }
+            revisao: { type: integer }
+            fonte: { type: string, enum: [F12] }
+            fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+            localizador: { type: string }
+            aviso: { type: string }
+        precos:
+          type: object
+          additionalProperties: false
+          required: [etanol, gasolina]
+          properties:
+            etanol: { $ref: "#/components/schemas/PrecoEtanolGasolina" }
+            gasolina: { $ref: "#/components/schemas/PrecoEtanolGasolina" }
+        calculo:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [custo_por_km_etanol, custo_por_km_gasolina, unidade_custo,
+                     razao_precos_etanol_gasolina, razao_consumo_etanol_gasolina]
+          description: null sem o par de preços da mesma semana. Valores arredondados a 4 casas.
+          properties:
+            custo_por_km_etanol: { type: number, description: "preço do etanol ÷ km/l com etanol" }
+            custo_por_km_gasolina: { type: number, description: "preço da gasolina ÷ km/l com gasolina" }
+            unidade_custo: { type: string, enum: ["R$/km"] }
+            razao_precos_etanol_gasolina: { type: number }
+            razao_consumo_etanol_gasolina: { type: number, description: "km/l etanol ÷ km/l gasolina do modelo" }
+        aviso: { type: string, description: frase fixa de estimativa }
+    TipoAlerta:
+      type: string
+      enum: [qualidade_pmqc, preco_semanal, cadastro]
+      description: >
+        `qualidade_pmqc`: nova coleta PMQC publicada para o posto
+        (ColetaPMQCRegistrada). `preco_semanal`: nova semana com preço do posto
+        na pesquisa da ANP (PrecoSemanalRegistrado; um aviso por semana).
+        `cadastro`: a relação de revendedores da ANP mudou razão social, CNPJ,
+        bandeira, endereço ou autorização do posto, ou deixou de trazê-lo.
+    NovoAparelho:
+      type: object
+      additionalProperties: false
+      description: >
+        Corpo do registro. O identificador do aparelho NÃO vem do cliente;
+        `{}` registra sem push.
+      properties:
+        token_push:
+          type: [string, "null"]
+          maxLength: 230
+          pattern: "^Expo(nent)?PushToken\\[[A-Za-z0-9_-]{1,200}\\]$"
+          description: Token do Expo. Ausente ou `null` = sem push; a central funciona igual.
+    AtualizacaoAparelho:
+      type: object
+      additionalProperties: false
+      required: [token_push]
+      properties:
+        token_push:
+          type: [string, "null"]
+          maxLength: 230
+          pattern: "^Expo(nent)?PushToken\\[[A-Za-z0-9_-]{1,200}\\]$"
+    Aparelho:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, push_registrado, assinaturas, limite_assinaturas, inatividade_expira_dias]
+      properties:
+        aparelho_id: { type: string }
+        push_registrado: { type: boolean }
+        assinaturas: { type: integer, minimum: 0 }
+        limite_assinaturas: { type: integer, minimum: 1 }
+        inatividade_expira_dias:
+          type: integer
+          minimum: 1
+          description: >
+            Sem nenhuma chamada do aparelho por este número de dias, o
+            aparelho é apagado com token, assinaturas e alertas.
+    AparelhoRegistrado:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, push_registrado, assinaturas, limite_assinaturas, inatividade_expira_dias, segredo]
+      properties:
+        aparelho_id: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: "gerado pelo servidor; guarde junto do segredo" }
+        push_registrado: { type: boolean }
+        assinaturas: { type: integer, minimum: 0 }
+        limite_assinaturas: { type: integer, minimum: 1 }
+        inatividade_expira_dias: { type: integer, minimum: 1 }
+        segredo: { type: string, description: "exibido uma única vez; guarde no armazenamento seguro do aparelho" }
+    AssinaturaAlerta:
+      type: object
+      additionalProperties: false
+      required: [posto_id, tipo, tipo_rotulo, criada_em]
+      properties:
+        posto_id: { type: string }
+        tipo: { $ref: "#/components/schemas/TipoAlerta" }
+        tipo_rotulo: { type: string }
+        criada_em: { type: string, format: date-time }
+    ListaAssinaturasAlerta:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, limite_assinaturas, itens]
+      properties:
+        aparelho_id: { type: string }
+        limite_assinaturas: { type: integer, minimum: 1 }
+        itens:
+          type: array
+          items: { $ref: "#/components/schemas/AssinaturaAlerta" }
+    Alerta:
+      type: object
+      additionalProperties: false
+      required: [alerta_id, posto_id, tipo, tipo_rotulo, titulo, o_que_disparou, cobertura, o_que_fazer, data_referencia, fonte, fonte_rotulo, criado_em]
+      properties:
+        alerta_id: { type: integer }
+        posto_id: { type: string }
+        tipo: { $ref: "#/components/schemas/TipoAlerta" }
+        tipo_rotulo: { type: string }
+        titulo: { type: string }
+        o_que_disparou: { type: string, description: "o que a fonte publicou, com fonte e data" }
+        cobertura: { type: string, description: "o alcance da fonte — o que ela cobre e o que não cobre" }
+        o_que_fazer: { type: string, description: "abrir a ficha e ler; nunca uma conclusão sobre o posto" }
+        data_referencia: { type: string, format: date, description: "data do fato (coleta, início da semana ou publicação da relação)" }
+        fonte: { type: string }
+        fonte_rotulo: { type: string }
+        criado_em: { type: string, format: date-time }
+    PaginaAlertas:
+      type: object
+      additionalProperties: false
+      required: [aparelho_id, limite, itens, proximo_cursor]
+      properties:
+        aparelho_id: { type: string }
+        limite: { type: integer, minimum: 1, maximum: 100 }
+        itens:
+          type: array
+          items: { $ref: "#/components/schemas/Alerta" }
+        proximo_cursor: { type: [string, "null"] }
 
     NovaAssinatura:
       type: object

@@ -9,7 +9,7 @@ Preço de um posto numa semana ANP entrou na série.
 | `type` | `br.combustiveis.precos.preco.semanal.registrado.v1` |
 | Chave de idempotência | `(posto_id, semana, produto)` |
 | Garantia de ordem | por posto |
-| Consumidores v1 | Detector de anomalia de preço |
+| Consumidores v1 | Detector de anomalia de preço · Alertas do app (APP-31) |
 
 ## Payload (`data`)
 

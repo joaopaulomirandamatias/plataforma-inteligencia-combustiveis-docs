@@ -84,3 +84,31 @@ test("a prosa que sustenta o detector continua no arquivo", () => {
     assert.ok(prop.porque?.length > 0, `\`detector.${chave}.porque\` vazia`);
   }
 });
+
+test("os casos de evasão e de texto puro têm a forma que os testes de paridade leem", () => {
+  // M2 da revisão de APP-20/APP-21: a mesma régua para todos os espelhos. Um
+  // caso com radical fora do léxico, ou sem decisão, quebraria a paridade a
+  // jusante com sintoma confuso — fica vermelho aqui, perto da causa.
+  const doc = carregar();
+  const radicais = doc.termos.map((t) => t.radical);
+  const evasao = doc.casos_de_evasao?.casos;
+  assert.ok(Array.isArray(evasao) && evasao.length > 0, "`casos_de_evasao.casos` precisa ser lista não vazia");
+  for (const [i, caso] of evasao.entries()) {
+    assert.equal(typeof caso.texto, "string", `casos_de_evasao[${i}] sem texto`);
+    assert.ok(Array.isArray(caso.radicais), `casos_de_evasao[${i}] sem radicais`);
+    for (const r of caso.radicais) {
+      assert.ok(radicais.includes(r), `casos_de_evasao[${i}] cita radical fora do léxico: ${r}`);
+    }
+  }
+  assert.ok(
+    evasao.some((c) => /[\u200b-\u200f\u202a-\u202e\u2060\u00ad]/u.test(c.texto)),
+    "a régua precisa ter ao menos um caso com caractere invisível",
+  );
+  const puro = doc.casos_de_texto_puro?.casos;
+  assert.ok(Array.isArray(puro) && puro.length > 0, "`casos_de_texto_puro.casos` precisa ser lista não vazia");
+  for (const [i, caso] of puro.entries()) {
+    assert.equal(typeof caso.texto, "string", `casos_de_texto_puro[${i}] sem texto`);
+    assert.equal(typeof caso.aceito, "boolean", `casos_de_texto_puro[${i}] sem decisão`);
+  }
+  assert.ok(puro.some((c) => c.aceito) && puro.some((c) => !c.aceito), "a régua precisa dos dois lados");
+});
