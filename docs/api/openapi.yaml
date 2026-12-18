@@ -14,7 +14,7 @@ info:
     ## `x-estado` — o que está NO AR, e o que está no papel
 
     Este documento descreve o contrato ALVO. Nem toda operação declarada aqui
-    é servida hoje: das vinte e três operações, **dezessete respondem e seis
+    é servida hoje: das vinte e cinco operações, **dezenove respondem e seis
     devolvem 404**. Um consumidor que trate o documento inteiro como disponível erra
     nas chamadas que estão só no papel. Por isso **toda operação carrega `x-estado`**, e é
     ele — não a presença no documento — que diz se dá para chamar:
@@ -55,7 +55,7 @@ info:
     objeto que traz o código `fonte` traz também `fonte_rotulo`. O rótulo
     viaja AO LADO do valor original, que continua sendo o texto da fonte (é ele
     que filtros, cursores e auditoria usam). A tabela de equivalências é única,
-    versionada no backend (`pic.api.apresentacao`, versão `2026-12-16`) e
+    versionada no backend (`pic.api.apresentacao`, versão `2026-12-18`) e
     substitui as tabelas que portal e aplicativo mantinham por conta própria.
     **Sem equivalência conhecida, o rótulo é o próprio texto da fonte**, sem
     alteração — nunca um rótulo inventado. Rótulo nomeia produto e fonte; não
@@ -102,6 +102,11 @@ tags:
       Guia do consumidor (APP-10): conteúdo versionado em que cada item traz
       as próprias referências oficiais. Só sai item aprovado pela revisão
       jurídica; enquanto não houver nenhum, a coleção vem vazia com aviso.
+  - name: veiculos
+    description: >
+      Modelos de veículo da tabela PBE Veicular do Inmetro (F12, candidata),
+      para o cálculo etanol × gasolina (APP-11). Desligado até a liberação
+      jurídica da licença: sem ela, `503 pbe_aguardando_liberacao`.
   - name: webhooks
     description: Assinaturas de notificações para integrações autorizadas.
   - name: datasets
@@ -1129,6 +1134,133 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SecaoGuia" }
         "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/postos/{posto_id}/etanol-gasolina:
+    get:
+      tags: [postos]
+      summary: Custo estimado por km com etanol e com gasolina, para um modelo, neste posto
+      operationId: getEtanolGasolina
+      x-estado: implemented
+      security: []
+      description: >
+        **Desligado por padrão (APP-11).** A licença da tabela PBE Veicular do
+        Inmetro (F12, candidata) está em avaliação jurídica: o rodapé do portal
+        declara CC BY-ND 3.0 e a notícia oficial fala em reprodução gratuita
+        com citação da fonte. Enquanto o ambiente não liberar explicitamente a
+        publicação, TODA chamada responde `503 pbe_aguardando_liberacao` — antes
+        de validar parâmetros e sem consultar dado nenhum.
+
+
+        **O que calcula, e só isso.** Para o modelo (`modelo_id`, de
+        `buscarVeiculosPBE`) e a condição pedida (`cidade` OU `estrada`; nunca
+        uma média das duas), usa o preço de etanol hidratado e de gasolina
+        comum do MESMO posto na MESMA semana ANP (F03, `valor_venda` não nulo,
+        em R$/litro) e devolve o custo estimado por km de cada combustível
+        (preço ÷ km/l), a razão de preços (etanol ÷ gasolina) e a razão de
+        consumo do modelo (km/l etanol ÷ km/l gasolina), com edição e revisão
+        PBE, semana ANP, fonte e localizador de cada número e um `aviso` fixo
+        de estimativa. Não indica qual combustível usar, não promete economia
+        e não aplica regra genérica de 70%.
+
+
+        **A semana.** Sem `semana`, é a semana ANP mais recente (no `as_of`) em
+        que o posto tem observação de QUALQUER dos dois produtos. Se nela
+        faltar um dos preços, a resposta é `200` com `estado:
+        sem_par_de_precos`, `calculo: null` e `motivo` — a rota não procura uma
+        semana mais antiga que feche o par. Com `semana` (domingo), é aquela
+        semana; outro dia é `422 semana_nao_e_domingo`.
+
+
+        **Recusas explícitas, nunca valor padrão.** Posto sem cadastro vigente:
+        `404 posto_nao_encontrado`. Modelo inexistente: `404
+        modelo_pbe_nao_encontrado`. Modelo que a tabela não registra como flex:
+        `422 veiculo_nao_flex`. Consumo não publicado para a condição com um
+        dos combustíveis: `422 consumo_pbe_ausente`. Parâmetro fora da lista:
+        `422 parametro_desconhecido`.
+
+
+        **`as_of`.** Aplica-se ao eixo de TRANSAÇÃO do modelo (qual revisão
+        PBE a base conhecia) e aos dois eixos do preço. A validade do modelo é
+        o ano da edição e não restringe a consulta: um carro da edição 2025
+        continua consultável em 2026. Números de edições diferentes não se
+        comparam.
+      parameters:
+        - $ref: "#/components/parameters/PostoId"
+        - name: modelo_id
+          in: query
+          required: true
+          schema: { type: string, maxLength: 40, pattern: "^pbe-[0-9]{4}-[0-9a-f]{16}$" }
+          description: identificador derivado devolvido por `buscarVeiculosPBE`; estável só dentro da edição.
+        - name: condicao
+          in: query
+          required: true
+          schema: { type: string, enum: [cidade, estrada] }
+        - name: semana
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: domingo de início da semana ANP; omitida, a mais recente com observação.
+        - $ref: "#/components/parameters/AsOf"
+      responses:
+        "200":
+          description: >
+            Cálculo (`estado: calculado`) ou explicação de por que não há
+            cálculo (`estado: sem_par_de_precos`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EtanolGasolina" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/veiculos/pbe:
+    get:
+      tags: [veiculos]
+      summary: Busca de modelos da tabela PBE Veicular (para escolher o modelo_id)
+      operationId: buscarVeiculosPBE
+      x-estado: implemented
+      security: []
+      description: >
+        **Desligado por padrão (APP-11):** sem liberação explícita da licença,
+        `503 pbe_aguardando_liberacao`, antes de validar parâmetros.
+
+
+        Versões de veículo da tabela PBE Veicular do Inmetro vivas no `as_of`
+        (eixo de transação: a revisão mais recente que a base conhecia). Todos
+        os termos de `q` (até cinco) precisam aparecer em marca, modelo, versão
+        ou motor, sem acento e com caixa indiferente; menos de 2 caracteres é
+        `422 busca_curta`. Ordem: edição mais recente, depois marca, modelo e
+        versão. Sem cursor: a lista serve para escolher, e `truncado` pede uma
+        busca mais específica.
+
+
+        Consumo de LABORATÓRIO, com combustível de ensaio: não é consumo real,
+        e números de edições diferentes não se comparam. Cidade e estrada vêm
+        separados; `null` onde a tabela não publica o número (veículo não flex,
+        por exemplo). A fonte não publica identificador de modelo: `modelo_id`
+        é derivado do texto e estável só dentro da edição.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, maxLength: 100 }
+        - name: edicao
+          in: query
+          required: false
+          schema: { type: integer, minimum: 2008, maximum: 2100 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: "#/components/parameters/AsOf"
+      responses:
+        "200":
+          description: Modelos que casam com a busca.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaginaVeiculosPBE" }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
@@ -2464,6 +2596,139 @@ components:
           type: string
           format: date
           description: data em que a referência foi conferida na fonte oficial.
+    ConsumoPorCondicao:
+      type: object
+      additionalProperties: false
+      required: [cidade, estrada]
+      properties:
+        cidade: { type: [number, "null"], exclusiveMinimum: 0, description: "km/l na cidade; null quando não publicado" }
+        estrada: { type: [number, "null"], exclusiveMinimum: 0, description: "km/l na estrada; null quando não publicado" }
+    VeiculoPBE:
+      type: object
+      additionalProperties: false
+      description: >
+        Uma versão de veículo de UMA edição da tabela PBE Veicular do Inmetro
+        (F12, candidata). Textos como a fonte publica. Consumo medido em
+        laboratório com combustível de ensaio; não é consumo real.
+      required: [modelo_id, edicao, revisao, categoria, marca, modelo, versao, motor, transmissao,
+                 combustivel, flex, consumo_km_l, fonte, fonte_rotulo, localizador]
+      properties:
+        modelo_id: { type: string, pattern: "^pbe-[0-9]{4}-[0-9a-f]{16}$" }
+        edicao: { type: integer, description: ano da edição da tabela }
+        revisao: { type: integer, minimum: 0, description: "revisão da edição (REV05 → 5)" }
+        categoria: { type: [string, "null"] }
+        marca: { type: string }
+        modelo: { type: string }
+        versao: { type: [string, "null"] }
+        motor: { type: [string, "null"] }
+        transmissao: { type: [string, "null"] }
+        combustivel: { type: string, description: "texto da coluna de combustível, como publicado" }
+        flex: { type: boolean, description: "leitura de `combustivel`; grafia não reconhecida conta como não flex" }
+        consumo_km_l:
+          type: object
+          additionalProperties: false
+          required: [etanol, gasolina]
+          properties:
+            etanol: { $ref: "#/components/schemas/ConsumoPorCondicao" }
+            gasolina: { $ref: "#/components/schemas/ConsumoPorCondicao" }
+        fonte: { type: string, enum: [F12] }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        localizador: { type: string, description: linhagem até a linha do PDF preservado }
+    PaginaVeiculosPBE:
+      type: object
+      additionalProperties: false
+      required: [itens, truncado, limite, busca, edicao, as_of, aviso]
+      properties:
+        itens:
+          type: array
+          items: { $ref: "#/components/schemas/VeiculoPBE" }
+        truncado: { type: boolean, description: há mais modelos que casam; refine a busca }
+        limite: { type: integer }
+        busca: { type: string }
+        edicao: { type: [integer, "null"] }
+        as_of: { type: string, format: date-time }
+        aviso: { type: string, description: frase fixa sobre a natureza do consumo PBE }
+    PrecoEtanolGasolina:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [produto, produto_rotulo, valor_venda, unidade, fonte, fonte_rotulo, localizador]
+      properties:
+        produto: { type: string, description: texto da ANP }
+        produto_rotulo: { $ref: "#/components/schemas/ProdutoRotulo" }
+        valor_venda: { type: number, exclusiveMinimum: 0 }
+        unidade: { type: [string, "null"] }
+        fonte: { type: string, enum: [F03] }
+        fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+        localizador: { type: string }
+    EtanolGasolina:
+      type: object
+      additionalProperties: false
+      description: >
+        Estimativa de custo por km com etanol e com gasolina para UM modelo
+        PBE, com os preços do posto numa semana ANP. Números e fontes, sem
+        indicação de qual combustível usar.
+      required: [posto_id, as_of, condicao, estado, motivo, semana, modelo, consumo, precos,
+                 calculo, aviso]
+      properties:
+        posto_id: { type: string }
+        as_of: { type: string, format: date-time }
+        condicao: { type: string, enum: [cidade, estrada] }
+        estado: { type: string, enum: [calculado, sem_par_de_precos] }
+        motivo:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [codigo, detalhe]
+          description: null quando calculado.
+          properties:
+            codigo:
+              type: string
+              enum: [sem_preco_na_janela, sem_preco_etanol, sem_preco_gasolina,
+                     sem_preco_etanol_e_gasolina]
+            detalhe: { type: string }
+        semana:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [inicio, fim]
+          description: semana ANP usada `[inicio, fim)`; null quando não há observação nenhuma.
+          properties:
+            inicio: { type: string, format: date }
+            fim: { type: string, format: date }
+        modelo: { $ref: "#/components/schemas/VeiculoPBE" }
+        consumo:
+          type: object
+          additionalProperties: false
+          required: [condicao, etanol_km_l, gasolina_km_l, edicao, revisao, fonte, fonte_rotulo,
+                     localizador, aviso]
+          properties:
+            condicao: { type: string, enum: [cidade, estrada] }
+            etanol_km_l: { type: number, exclusiveMinimum: 0 }
+            gasolina_km_l: { type: number, exclusiveMinimum: 0 }
+            edicao: { type: integer }
+            revisao: { type: integer }
+            fonte: { type: string, enum: [F12] }
+            fonte_rotulo: { $ref: "#/components/schemas/FonteRotulo" }
+            localizador: { type: string }
+            aviso: { type: string }
+        precos:
+          type: object
+          additionalProperties: false
+          required: [etanol, gasolina]
+          properties:
+            etanol: { $ref: "#/components/schemas/PrecoEtanolGasolina" }
+            gasolina: { $ref: "#/components/schemas/PrecoEtanolGasolina" }
+        calculo:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [custo_por_km_etanol, custo_por_km_gasolina, unidade_custo,
+                     razao_precos_etanol_gasolina, razao_consumo_etanol_gasolina]
+          description: null sem o par de preços da mesma semana. Valores arredondados a 4 casas.
+          properties:
+            custo_por_km_etanol: { type: number, description: "preço do etanol ÷ km/l com etanol" }
+            custo_por_km_gasolina: { type: number, description: "preço da gasolina ÷ km/l com gasolina" }
+            unidade_custo: { type: string, enum: ["R$/km"] }
+            razao_precos_etanol_gasolina: { type: number }
+            razao_consumo_etanol_gasolina: { type: number, description: "km/l etanol ÷ km/l gasolina do modelo" }
+        aviso: { type: string, description: frase fixa de estimativa }
     TipoAlerta:
       type: string
       enum: [qualidade_pmqc, preco_semanal, cadastro]

@@ -181,6 +181,9 @@ Códigos que o runtime emite hoje:
 | `parametro_desconhecido` | 422 | Parâmetro fora da lista de `GET /v1/postos` (inclusive `offset` ou um filtro com nome errado) | Usar só os parâmetros declarados; o recorte nunca é ignorado em silêncio |
 | `filtro_espacial_ausente` · `filtro_espacial_ambiguo` · `bbox_incompleto` · `bbox_invalido` · `raio_incompleto` · `versao_provedor_sem_provedor` | 422 | Recorte de `/v1/postos/mapa` mal formado | Informar exatamente um modo, completo |
 | `semana_nao_e_domingo` · `filtro_semana_ambiguo` · `intervalo_de_semanas_invalido` | 422 | Recorte de semana de `/v1/precos` mal formado | A semana ANP abre no domingo; `semana` não se mistura com `semana_de`/`semana_ate` |
+| `pbe_aguardando_liberacao` | 503 | `GET /v1/veiculos/pbe` ou `GET /v1/postos/{posto_id}/etanol-gasolina` com a publicação PBE desligada (licença da F12 em avaliação jurídica — APP-11). Responde antes de validar parâmetros | Não re-tentar em laço; esconder a tela até a rota responder 200 |
+| `modelo_pbe_nao_encontrado` | 404 | `modelo_id` sem modelo na tabela PBE carregada | Buscar de novo em `/v1/veiculos/pbe`; o id é estável só dentro da edição |
+| `veiculo_nao_flex` · `consumo_pbe_ausente` | 422 | Modelo que a tabela PBE não registra como flex, ou sem consumo publicado para a condição com um dos combustíveis | Exibir a recusa; não há valor padrão |
 | `banco_indisponivel` | 503 | A base não respondeu, ou a consulta passou do tempo-limite do serviço e foi cancelada | Re-tentar com backoff; se persistir com o mesmo recorte, estreitar o filtro |
 | `erro_interno` | 500 | Falha não prevista, já registrada com o `correlation_id` | Re-tentar; reportar o `correlation_id` |
 

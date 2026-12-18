@@ -169,6 +169,22 @@ Decisão da F0-01, arbitrada de novo na verificação da F0-02: **tolerante a co
 | O que fecharia a lacuna *(2026-09-28)* | A tela `OF2010` do SGI guarda **CNPJ/CPF do proprietário**, número de autorização, instrumentos autorizados e **data e motivo do descredenciamento** — chave fiscal e baixa explícita, que o JSON aberto não traz. Pedir junto com a F09, ou por LAI em separado |
 | Anexos no mesmo host | `veiculotanque.json` (frota de veículos-tanque verificada — lado da distribuição, cobertura parcial) e o consolidado *Planejamento e Execução* por UF (R$ previsto × realizado em bombas — contexto, nunca feature por posto). Detalhe em [fontes-inmetro](fontes-inmetro.md) |
 
+## F12 — Inmetro · PBE Veicular: consumo por modelo *(candidata — licença em avaliação)*
+
+| Campo | Valor |
+|---|---|
+| O que traz | Por edição anual (com revisões REV01, REV05...): categoria, marca, modelo, versão, motor, transmissão, combustível e **consumo em km/l com etanol e com gasolina, na cidade e na estrada**. Estrutura descrita, **não confirmada** contra o arquivo real |
+| Cadência | Anual, com várias revisões no ano *(não confirmado: datas e cadência das revisões)* |
+| Formato | PDF. Exemplos de URL vistos por busca em 2026-12-17: `.../tabelas-de-eficiencia-energetica/veiculos-automotivos-pbe-veicular/pbe-veicular-2024-1.pdf` e, para 2026, `.../mascara-pbev-2026_19_jan-rev01.pdf/@@download/file`. **Não confirmado**: a rede da sessão de 2026-12-18 não alcançava gov.br e nenhum arquivo foi baixado. O endereço muda a cada revisão: o conector não tem URL padrão (`PIC_URL_PBE` ou arquivo local) |
+| Acesso | Público, sem chave *(não confirmado nesta entrega)* |
+| Licença | **EM ABERTO.** O rodapé do portal gov.br/inmetro declara **CC BY-ND 3.0** (sem derivações); a notícia oficial (Agência Gov, 02/03/2026) diz "reprodução gratuita desde que citada a fonte". Não está decidido se o cálculo de custo por km é obra derivada vedada pelo ND. **Publicação desligada** até parecer jurídico: a API responde `503 pbe_aguardando_liberacao` sem `PIC_PBE_PUBLICACAO_LIBERADA` |
+| Semântica temporal | Bitemporal por edição: validade = ano da edição *(premissa não confirmada: o arquivo não declara vigência)*; revisão nova da mesma edição encerra a anterior no eixo de transação; revisão anterior à viva é preservada e não carregada |
+| Identidade | A fonte **não publica identificador de modelo**. `modelo_id` derivado (marca, modelo, versão, motor, transmissão, combustível) e estável só dentro da edição; mesma chave com números diferentes = linha ambígua, fora da carga |
+| Papel | Calculadora etanol × gasolina do app (APP-11): custo estimado por km de cada combustível com os preços F03 do posto na mesma semana. Sem recomendação, sem regra genérica de 70% |
+| Riscos | Medição de **laboratório** com combustível de ensaio — não é consumo real, e a gasolina de ensaio não é a gasolina C comercial; **metodologia muda entre edições** (não comparar edições); PDF exige extração por coordenada, frágil a mudança de layout |
+| Cuidados | Bruto preservado com `sha256`; layout não reconhecido, nenhuma linha válida ou descarte acima de 20% manda o arquivo inteiro à quarentena; cidade e estrada nunca viram média; veículo não flex é recusa explícita. **Conferir o primeiro arquivo real linha a linha** antes de pedir a liberação |
+| Conector | `pic pbe --edicao AAAA --revisao N (--arquivo CAMINHO \| --url URL)`; fora da agenda |
+
 ---
 
 ## Matriz-resumo
@@ -186,3 +202,4 @@ Decisão da F0-01, arbitrada de novo na verificação da F0-02: **tolerante a co
 | F09 | IPEM | Convênio | — | Gabarito metrológico | 2 |
 | F10 | SEFAZ NFC-e | Restrito | Contínua | Reconciliação fiscal | 3 |
 | F11 | Inmetro PSIE · oficinas permissionárias | Público | Mensal | Quem intervém em bomba | candidata |
+| F12 | Inmetro PBE Veicular · consumo por modelo | Público ⚠ *(licença em avaliação)* | Anual + revisões | Etanol × gasolina por modelo | candidata — **publicação desligada** |
