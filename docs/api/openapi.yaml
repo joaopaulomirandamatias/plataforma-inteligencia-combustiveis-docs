@@ -122,6 +122,11 @@ paths:
       operationId: getSaude
       x-estado: implemented
       security: []
+      description: >
+        Fonte cuja publicação aguarda liberação (hoje a F12, tabela PBE
+        Veicular, APP-11) fica fora de `cargas`, `execucoes` e
+        `versao_snapshot` — aqui e em toda rota que publica `versao_snapshot`
+        — enquanto a liberação não for dada.
       responses:
         "200":
           description: Serviço saudável e estado de frescor das fontes.
@@ -1170,7 +1175,9 @@ paths:
         faltar um dos preços, a resposta é `200` com `estado:
         sem_par_de_precos`, `calculo: null` e `motivo` — a rota não procura uma
         semana mais antiga que feche o par. Com `semana` (domingo), é aquela
-        semana; outro dia é `422 semana_nao_e_domingo`.
+        semana; outro dia é `422 semana_nao_e_domingo`. Fora de
+        [2004-01-01, data do `as_of` + 7 dias] é `422
+        semana_fora_do_intervalo`.
 
 
         **Recusas explícitas, nunca valor padrão.** Posto sem cadastro vigente:
@@ -2644,7 +2651,13 @@ components:
           items: { $ref: "#/components/schemas/VeiculoPBE" }
         truncado: { type: boolean, description: há mais modelos que casam; refine a busca }
         limite: { type: integer }
-        busca: { type: string }
+        busca:
+          type: [string, "null"]
+          description: >
+            Os termos que a busca usou, já normalizados (sem acento, caixa
+            alta, espaços colapsados, até cinco) — nunca o `q` como chegou.
+            `null` quando o texto pedido contém termo do léxico bloqueado ou
+            não é texto puro.
         edicao: { type: [integer, "null"] }
         as_of: { type: string, format: date-time }
         aviso: { type: string, description: frase fixa sobre a natureza do consumo PBE }
